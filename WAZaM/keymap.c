@@ -1,5 +1,6 @@
 #include QMK_KEYBOARD_H
 #include "version.h"
+#include "raw_hid.h"
 #define MOON_LED_LEVEL LED_LEVEL
 #ifndef ZSA_SAFE_RANGE
 #define ZSA_SAFE_RANGE SAFE_RANGE
@@ -29,6 +30,167 @@ float evangelion_theme[][2] = SONG(
 );
 
 static bool evangelion_tempo_active = false;
+
+// USB Raw HID Jukebox protocol (coexists with ZSA Oryx / Keymapp via --wrap=raw_hid_receive).
+#define JUKEBOX_HID_MAGIC_0  0xAE
+#define JUKEBOX_HID_MAGIC_1  0x56
+#define JUKEBOX_PROTOCOL_VER 1
+#define JUKEBOX_MAX_NOTES    512
+#define JUKEBOX_RAW_EPSIZE   32
+
+enum jukebox_hid_cmd {
+  JUKEBOX_CMD_NONE       = 0x00,
+  JUKEBOX_CMD_PING       = 0x01,
+  JUKEBOX_CMD_TONE       = 0x02,
+  JUKEBOX_CMD_STOP       = 0x03,
+  JUKEBOX_CMD_BUF_CLEAR  = 0x04,
+  JUKEBOX_CMD_BUF_APPEND = 0x05,
+  JUKEBOX_CMD_BUF_PLAY   = 0x06,
+};
+
+static float             jukebox_buf[JUKEBOX_MAX_NOTES][2];
+static volatile uint16_t jukebox_buf_len          = 0;
+static volatile uint8_t  jukebox_pending_cmd      = JUKEBOX_CMD_NONE;
+static volatile uint16_t jukebox_pending_freq_x10 = 0;
+static volatile uint16_t jukebox_pending_dur_ms   = 0;
+static volatile uint8_t  jukebox_pending_tempo    = 120;
+static volatile bool     jukebox_pending_loop     = false;
+
+static bool     jukebox_tempo_active = false;
+static bool     jukebox_tone_active  = false;
+static uint32_t jukebox_tone_start   = 0;
+static uint16_t jukebox_tone_dur_ms  = 0;
+
+static void jukebox_stop_playback(void) {
+  audio_stop_all();
+  if (evangelion_tempo_active || jukebox_tempo_active) {
+    audio_set_tempo(120);
+  }
+  evangelion_tempo_active = false;
+  jukebox_tempo_active    = false;
+  jukebox_tone_active     = false;
+}
+
+extern void __real_raw_hid_receive(uint8_t *data, uint8_t length);
+void        __wrap_raw_hid_receive(uint8_t *data, uint8_t length);
+
+void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
+  if (length < 4 || data[0] != JUKEBOX_HID_MAGIC_0 || data[1] != JUKEBOX_HID_MAGIC_1) {
+    __real_raw_hid_receive(data, length);
+    return;
+  }
+
+  uint8_t cmd = data[2];
+  switch (cmd) {
+    case JUKEBOX_CMD_PING: {
+      uint8_t  resp[JUKEBOX_RAW_EPSIZE] = {0};
+      uint16_t cur_len                  = jukebox_buf_len;
+      resp[0] = JUKEBOX_HID_MAGIC_0;
+      resp[1] = JUKEBOX_HID_MAGIC_1;
+      resp[2] = 0x81;
+      resp[3] = JUKEBOX_PROTOCOL_VER;
+      resp[4] = (audio_is_playing_melody() || jukebox_tone_active) ? 1 : 0;
+      resp[5] = (uint8_t)(cur_len & 0xFF);
+      resp[6] = (uint8_t)((cur_len >> 8) & 0xFF);
+      resp[7] = (uint8_t)(JUKEBOX_MAX_NOTES & 0xFF);
+      resp[8] = (uint8_t)((JUKEBOX_MAX_NOTES >> 8) & 0xFF);
+      raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
+      break;
+    }
+    case JUKEBOX_CMD_TONE:
+      if (length >= 7) {
+        jukebox_pending_freq_x10 = (uint16_t)data[3] | ((uint16_t)data[4] << 8);
+        jukebox_pending_dur_ms   = (uint16_t)data[5] | ((uint16_t)data[6] << 8);
+        jukebox_pending_cmd      = JUKEBOX_CMD_TONE;
+      }
+      break;
+    case JUKEBOX_CMD_STOP:
+      jukebox_pending_cmd = JUKEBOX_CMD_STOP;
+      break;
+    case JUKEBOX_CMD_BUF_CLEAR:
+      jukebox_buf_len     = 0;
+      jukebox_pending_cmd = JUKEBOX_CMD_STOP;
+      break;
+    case JUKEBOX_CMD_BUF_APPEND: {
+      uint8_t count = data[3];
+      if (count > 7) {
+        count = 7;
+      }
+      uint16_t idx = jukebox_buf_len;
+      for (uint8_t i = 0; i < count; i++) {
+        uint8_t offset = (uint8_t)(4 + i * 4);
+        if ((uint16_t)(offset + 3) >= (uint16_t)length || idx >= JUKEBOX_MAX_NOTES) {
+          break;
+        }
+        uint16_t freq_x10   = (uint16_t)data[offset] | ((uint16_t)data[offset + 1] << 8);
+        uint16_t dur        = (uint16_t)data[offset + 2] | ((uint16_t)data[offset + 3] << 8);
+        jukebox_buf[idx][0] = (float)freq_x10 / 10.0f;
+        jukebox_buf[idx][1] = (float)dur;
+        idx++;
+      }
+      jukebox_buf_len = idx;
+      break;
+    }
+    case JUKEBOX_CMD_BUF_PLAY:
+      if (length >= 5) {
+        uint8_t tempo = data[3];
+        if (tempo < 20) {
+          tempo = 120;
+        }
+        jukebox_pending_tempo = tempo;
+        jukebox_pending_loop  = (data[4] != 0);
+        jukebox_pending_cmd   = JUKEBOX_CMD_BUF_PLAY;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void housekeeping_task_user(void) {
+  uint8_t cmd = jukebox_pending_cmd;
+  if (cmd != JUKEBOX_CMD_NONE) {
+    jukebox_pending_cmd = JUKEBOX_CMD_NONE;
+    switch (cmd) {
+      case JUKEBOX_CMD_STOP:
+        jukebox_stop_playback();
+        break;
+      case JUKEBOX_CMD_TONE: {
+        uint16_t freq_x10 = jukebox_pending_freq_x10;
+        uint16_t dur_ms   = jukebox_pending_dur_ms;
+        audio_stop_all();
+        evangelion_tempo_active = false;
+        jukebox_tempo_active    = false;
+        if (freq_x10 > 0 && dur_ms > 0) {
+          audio_play_tone((float)freq_x10 / 10.0f);
+          jukebox_tone_active = true;
+          jukebox_tone_start  = timer_read32();
+          jukebox_tone_dur_ms = dur_ms;
+        } else {
+          jukebox_tone_active = false;
+        }
+        break;
+      }
+      case JUKEBOX_CMD_BUF_PLAY: {
+        uint16_t play_len = jukebox_buf_len;
+        jukebox_stop_playback();
+        if (play_len > 0) {
+          audio_set_tempo(jukebox_pending_tempo);
+          jukebox_tempo_active = true;
+          audio_play_melody(&jukebox_buf, play_len, jukebox_pending_loop);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (jukebox_tone_active && timer_elapsed32(jukebox_tone_start) >= (uint32_t)jukebox_tone_dur_ms) {
+    audio_stop_all();
+    jukebox_tone_active = false;
+  }
+}
 
 
 
@@ -101,14 +263,15 @@ void set_layer_color(int layer) {
 }
 
 bool rgb_matrix_indicators_user(void) {
-  if (!audio_is_playing_melody() && evangelion_tempo_active) {
+  if (!audio_is_playing_melody() && (evangelion_tempo_active || jukebox_tempo_active)) {
     audio_set_tempo(120);
     evangelion_tempo_active = false;
+    jukebox_tempo_active    = false;
   }
   if (rawhid_state.rgb_control) {
       return false;
   }
-  if (audio_is_playing_melody()) {
+  if (audio_is_playing_melody() || jukebox_tone_active) {
     uint16_t step = timer_read() / 100;
     uint8_t pulse = step % 32;
     if (pulse > 15) {
@@ -192,10 +355,8 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
 
     case PLAY_EVANGELION:
         if (record->event.pressed) {
-            if (audio_is_playing_melody()) {
-                audio_stop_all();
-                audio_set_tempo(120);
-                evangelion_tempo_active = false;
+            if (audio_is_playing_melody() || jukebox_tone_active) {
+                jukebox_stop_playback();
             } else {
                 audio_set_tempo(76);
                 evangelion_tempo_active = true;
