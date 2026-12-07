@@ -10,17 +10,22 @@ enum custom_keycodes {
   PLAY_EVANGELION,
 };
 
-// Opening melody excerpt transcribed from the score the user supplied.
-// Durations use 1/64-beat units; playback sets the score's tempo of 76 BPM.
+// Opening melody of "A Cruel Angel's Thesis" in C minor (original key).
+// Durations use 1/64-beat units (64 = quarter note at 76 BPM);
+// 4-unit rests separate repeated pitches so consecutive notes articulate clearly.
 float evangelion_theme[][2] = SONG(
-  M__NOTE(_DF5, 64), M__NOTE(_EF5, 64),
-  M__NOTE(_F5, 48), M__NOTE(_EF5, 48), M__NOTE(_F5, 32),
-  M__NOTE(_F5, 32), M__NOTE(_F5, 32), M__NOTE(_AF5, 32), M__NOTE(_G5, 32),
-  M__NOTE(_F5, 16), M__NOTE(_EF5, 32), M__NOTE(_G5, 48), M__NOTE(_REST, 16),
-  M__NOTE(_G5, 64), M__NOTE(_AF5, 64), M__NOTE(_BF5, 48),
+  // Bar 1: "Zan-ko-ku na ten-" (C5, Eb5, F5, Eb5, F5)
+  M__NOTE(_C5, 64), M__NOTE(_EF5, 64),
+  M__NOTE(_F5, 48), M__NOTE(_EF5, 48), M__NOTE(_F5, 28), M__NOTE(_REST, 4),
+  // Bar 2: "shi no you ni" (F5, F5, Bb5, Ab5, G5, F5, G5)
+  M__NOTE(_F5, 28), M__NOTE(_REST, 4), M__NOTE(_F5, 32), M__NOTE(_BF5, 32), M__NOTE(_AF5, 32),
+  M__NOTE(_G5, 16), M__NOTE(_F5, 32), M__NOTE(_G5, 64), M__NOTE(_REST, 16),
+  // Bar 3: "Shou-nen yo shin-wa" (G5, Bb5, C6, F5, Eb5)
+  M__NOTE(_G5, 64), M__NOTE(_BF5, 64), M__NOTE(_C6, 48),
   M__NOTE(_F5, 48), M__NOTE(_EF5, 32),
-  M__NOTE(_AF5, 32), M__NOTE(_AF5, 32), M__NOTE(_G5, 32), M__NOTE(_AF5, 32),
-  M__NOTE(_AF5, 48), M__NOTE(_BF5, 16), M__NOTE(_BF5, 141)
+  // Bar 4+: "ni na-re" (Bb5, Bb5, G5, Bb5, Bb5, C6)
+  M__NOTE(_BF5, 28), M__NOTE(_REST, 4), M__NOTE(_BF5, 32), M__NOTE(_G5, 32), M__NOTE(_BF5, 28), M__NOTE(_REST, 4),
+  M__NOTE(_BF5, 48), M__NOTE(_C6, 160)
 );
 
 static bool evangelion_tempo_active = false;
