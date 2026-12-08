@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Moonlander MIDI Jukebox &amp; QMK Song Exporter</title>
+  <title>Moonlander MIDI / MP3 Jukebox &amp; QMK Song Exporter</title>
   <style>
     :root {
       --bg: #0c0a14;
@@ -81,11 +81,12 @@
       font-size: 0.88rem;
       display: none;
     }
-    .banner code {
+    code {
       background: rgba(0, 0, 0, 0.35);
       padding: 2px 6px;
       border-radius: 4px;
       font-family: var(--mono);
+      font-size: 0.85em;
     }
     .grid-2 {
       display: grid;
@@ -109,6 +110,7 @@
       font-size: 0.98rem;
       color: #e9d5ff;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -116,7 +118,7 @@
     .dropzone {
       border: 2px dashed #4c3a84;
       border-radius: 10px;
-      padding: 20px;
+      padding: 18px;
       text-align: center;
       background: rgba(29, 23, 51, 0.55);
       cursor: pointer;
@@ -125,6 +127,30 @@
     .dropzone:hover, .dropzone.dragover {
       border-color: var(--accent-2);
       background: rgba(74, 222, 128, 0.08);
+    }
+    .audio-box {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(168, 85, 247, 0.09);
+      border: 1px solid rgba(168, 85, 247, 0.38);
+    }
+    .progress-wrap {
+      width: 100%;
+      height: 8px;
+      background: #0e0b1a;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      display: none;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.12s;
     }
     .btn-row {
       display: flex;
@@ -137,8 +163,8 @@
       color: var(--text);
       border: 1px solid #48387a;
       border-radius: 8px;
-      padding: 8px 13px;
-      font-size: 0.86rem;
+      padding: 7px 12px;
+      font-size: 0.84rem;
       font-weight: 600;
       cursor: pointer;
       transition: all 0.12s;
@@ -172,8 +198,12 @@
       border-color: rgba(248, 113, 113, 0.55);
       color: #fecaca;
     }
+    button.sm {
+      padding: 5px 9px;
+      font-size: 0.78rem;
+    }
     .track-list {
-      max-height: 215px;
+      max-height: 185px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
@@ -202,14 +232,14 @@
     }
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
       gap: 10px 14px;
     }
     label.ctrl {
       display: flex;
       flex-direction: column;
       gap: 4px;
-      font-size: 0.8rem;
+      font-size: 0.79rem;
       color: var(--muted);
     }
     label.ctrl span.val {
@@ -223,7 +253,7 @@
       border: 1px solid #433471;
       border-radius: 6px;
       padding: 6px 8px;
-      font-size: 0.84rem;
+      font-size: 0.83rem;
       font-family: inherit;
     }
     input[type="range"] {
@@ -234,7 +264,7 @@
       display: flex;
       flex-wrap: wrap;
       gap: 14px;
-      font-size: 0.82rem;
+      font-size: 0.81rem;
       color: var(--muted);
     }
     .check-row label {
@@ -261,9 +291,44 @@
       color: var(--muted);
       font-family: var(--mono);
     }
+    .slots-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 12px;
+    }
+    .slot-card {
+      background: var(--panel-2);
+      border: 1px solid #3a2d66;
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .slot-card.populated {
+      border-color: rgba(74, 222, 128, 0.55);
+      background: linear-gradient(180deg, rgba(74, 222, 128, 0.08), var(--panel-2));
+    }
+    .slot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 0.88rem;
+    }
+    .keycap {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: #100c1d;
+      border: 1px solid #55428e;
+      color: #e9d5ff;
+    }
     textarea#cOutput {
       width: 100%;
-      min-height: 210px;
+      min-height: 195px;
       background: #0d0a17;
       color: #d8b4fe;
       border: 1px solid var(--border);
@@ -274,7 +339,7 @@
       resize: vertical;
       line-height: 1.4;
     }
-    .muted { color: var(--muted); font-size: 0.82rem; }
+    .muted { color: var(--muted); font-size: 0.81rem; }
   </style>
 </head>
 <body>
@@ -282,10 +347,10 @@
     <header>
       <div>
         <h1>
-          Moonlander MIDI Jukebox
-          <span class="badge">EVA-01 Raw HID + QMK Exporter</span>
+          Moonlander MIDI &amp; MP3 Jukebox
+          <span class="badge">EVA-01 Raw HID + Flash Slots</span>
         </h1>
-        <div class="muted">Drop any <code>.mid</code> file to preview on PC, stream or upload over USB to your Moonlander, or export a QMK <code>SONG(...)</code> C array.</div>
+        <div class="muted">Drop any <code>.mid</code> or <code>.mp3</code>/<code>.wav</code> file to transcribe, stream over USB, save permanently to <code>MO(1) + 1..4</code>, or export QMK C code.</div>
       </div>
       <div class="btn-row">
         <span id="hidStatus" class="badge warn">Keyboard: Disconnected</span>
@@ -298,23 +363,72 @@
     <div class="grid-2">
       <div class="card">
         <h2>
-          <span>1. Load Song (<code>.mid</code> / <code>.midi</code>)</span>
+          <span>1. Load Song (<code>.mid</code>, <code>.mp3</code>, <code>.wav</code>, <code>.ogg</code>)</span>
           <button id="btnDemo" type="button">Load Evangelion Intro Demo</button>
         </h2>
         <div id="dropzone" class="dropzone">
-          <input id="fileInput" type="file" accept=".mid,.midi,audio/midi" style="display:none" />
-          <div style="font-weight:600; margin-bottom:4px;">Drop a <code>.mid</code> file here or click to browse</div>
+          <input id="fileInput" type="file" accept=".mid,.midi,.mp3,.wav,.ogg,.m4a,.flac,.webm,audio/*" style="display:none" />
+          <div style="font-weight:600; margin-bottom:4px;">Drop a <code>.mid</code> or <code>.mp3</code> / <code>.wav</code> file here, or click to browse</div>
           <div id="fileSummary" class="muted">No file loaded yet — or click "Load Evangelion Intro Demo" above.</div>
         </div>
 
+        <div id="audioBox" class="audio-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <strong style="font-size:0.86rem; color:#e9d5ff;">Audio &rarr; MIDI Transcriber</strong>
+            <div class="btn-row">
+              <button id="btnAuditionAudio" class="sm" type="button">Play Audio Clip</button>
+              <button id="btnTranscribe" class="primary sm" type="button">Transcribe Audio &rarr; MIDI</button>
+              <button id="btnDownloadMid" class="green sm" type="button" disabled>Download .mid</button>
+            </div>
+          </div>
+          <div class="controls-grid">
+            <label class="ctrl">
+              Engine
+              <select id="selAudioEngine">
+                <option value="basicPitch">Spotify Basic Pitch AI (Neural CDN)</option>
+                <option value="yin">Offline YIN Pitch Tracker (Vocal/Solo DSP)</option>
+              </select>
+            </label>
+            <label class="ctrl">
+              Pre-Filter
+              <select id="selAudioFilter">
+                <option value="melody">Melody / Vocal Bandpass (130–2800 Hz)</option>
+                <option value="raw">Full Spectrum (Raw Mono)</option>
+              </select>
+            </label>
+            <label class="ctrl">
+              <span>Clip Start: <span id="lblClipStart" class="val">0.0s</span></span>
+              <input type="range" id="rngClipStart" min="0" max="180" step="0.5" value="0" />
+            </label>
+            <label class="ctrl">
+              <span>Clip Duration: <span id="lblClipDur" class="val">30.0s</span></span>
+              <input type="range" id="rngClipDur" min="5" max="90" step="1" value="30" />
+            </label>
+            <label class="ctrl">
+              <span>Onset Threshold: <span id="lblOnset" class="val">0.45</span></span>
+              <input type="range" id="rngOnset" min="0.15" max="0.85" step="0.05" value="0.45" />
+            </label>
+            <label class="ctrl">
+              <span>Confidence / Clarity: <span id="lblFrame" class="val">0.30</span></span>
+              <input type="range" id="rngFrame" min="0.15" max="0.80" step="0.05" value="0.30" />
+            </label>
+            <label class="ctrl">
+              <span>Min Note Length: <span id="lblMinNote" class="val">70 ms</span></span>
+              <input type="range" id="rngMinNote" min="35" max="220" step="15" value="70" />
+            </label>
+          </div>
+          <div id="audioProgressWrap" class="progress-wrap"><div id="audioProgressBar" class="progress-bar"></div></div>
+          <div id="audioStatus" class="muted">Select clip window and click "Transcribe Audio &rarr; MIDI".</div>
+        </div>
+
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:0.86rem;">Tracks (click to toggle; lead melody auto-selected)</strong>
+          <strong style="font-size:0.86rem;">MIDI Tracks (click to toggle; lead melody auto-selected)</strong>
           <label style="font-size:0.78rem; color:var(--muted); cursor:pointer;">
             <input type="checkbox" id="chkIncludeDrums" /> Include Ch 10 Drums
           </label>
         </div>
         <div id="trackList" class="track-list">
-          <div class="muted">Load a MIDI file to inspect tracks.</div>
+          <div class="muted">Load a MIDI or audio file to inspect tracks.</div>
         </div>
       </div>
 
@@ -342,17 +456,17 @@
             <input type="range" id="rngGap" min="0" max="80" step="5" value="35" />
           </label>
           <label class="ctrl">
-            <span>Start Offset (sec): <span id="lblStartSec" class="val">0.0s</span></span>
+            <span>MIDI Start Offset: <span id="lblStartSec" class="val">0.0s</span></span>
             <input type="range" id="rngStartSec" min="0" max="300" step="0.5" value="0" />
           </label>
           <label class="ctrl">
-            Max Notes (Buffer / C Export)
+            Max Notes (RAM Buffer / C Export)
             <input type="number" id="numMaxNotes" min="16" max="512" step="16" value="512" />
           </label>
         </div>
         <div class="check-row">
           <label><input type="checkbox" id="chkAutoOctave" checked /> Auto-fit octave into buzzer sweet spot (C4–C7)</label>
-          <label><input type="checkbox" id="chkLoop" /> Loop on Hardware Buffer playback</label>
+          <label><input type="checkbox" id="chkLoop" /> Loop playback (RAM Buffer &amp; Saved Slots)</label>
           <label><input type="checkbox" id="chkAlsoPcAudio" /> Also play PC speaker during Live USB Stream</label>
         </div>
         <div id="convStats" class="muted">Extracted sequence: 0 notes.</div>
@@ -371,7 +485,7 @@
       </div>
       <div class="btn-row">
         <button id="btnPcPlay" disabled>Preview on PC Speaker</button>
-        <button id="btnUsbUpload" class="green" disabled title="Uploads up to 512 notes to Moonlander SRAM and plays autonomously via QMK hardware timer">Upload &amp; Play on Moonlander (&le;512 notes)</button>
+        <button id="btnUsbUpload" class="green" disabled title="Uploads up to 512 notes to Moonlander SRAM and plays autonomously">Upload &amp; Play in RAM (&le;512 notes)</button>
         <button id="btnUsbStream" class="primary" disabled title="Streams notes of unlimited length in real time from this browser tab">Live Stream to Moonlander (Full Song)</button>
         <button id="btnStop" class="danger" disabled>Stop All</button>
         <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--muted);">
@@ -383,14 +497,25 @@
 
     <div class="card">
       <h2>
-        <span>4. QMK <code>SONG(...)</code> C Code Exporter (for <code>WAZaM/keymap.c</code>)</span>
+        <span>4. Persistent Moonlander Key Slots (Survives Unplug &amp; Reboot)</span>
+        <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..4 on keyboard (up to 252 notes/slot)</span>
+      </h2>
+      <div class="muted">
+        Save up to 4 songs directly into the Moonlander's internal STM32 Flash. When holding <code>MO(1)</code> on your keyboard, keys <code>1</code>–<code>4</code> glow <strong style="color:var(--accent-2);">EVA green</strong> when a song is saved (or purple when empty). Press the same key combo again (or <code>PLAY_EVANGELION</code>) to stop.
+      </div>
+      <div id="slotsGrid" class="slots-grid"></div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>5. QMK <code>SONG(...)</code> C Code Exporter (for <code>WAZaM/keymap.c</code>)</span>
         <div class="btn-row">
-          <input type="text" id="txtSongName" value="custom_midi_song" style="width:170px;" placeholder="C array identifier" />
+          <input type="text" id="txtSongName" value="custom_midi_song" style="width:170px;" placeholder="Song tag / C identifier" />
           <button id="btnCopyC" disabled>Copy C Code</button>
           <button id="btnDownloadH" disabled>Download .h</button>
         </div>
       </h2>
-      <textarea id="cOutput" readonly spellcheck="false">// Load a .mid file (or click "Load Evangelion Intro Demo") to generate QMK SONG(...) C code.</textarea>
+      <textarea id="cOutput" readonly spellcheck="false">// Load a .mid or .mp3/.wav file (or click "Load Evangelion Intro Demo") to generate QMK SONG(...) C code.</textarea>
     </div>
   </div>
 
@@ -398,7 +523,7 @@
 (() => {
   "use strict";
 
-  // --- Constants: ZSA Moonlander Raw HID + Jukebox wire protocol ---
+  // --- Constants: ZSA Moonlander Raw HID + Jukebox v2 wire protocol ---
   const ZSA_VID = 0x3297;
   const RAW_USAGE_PAGE = 0xFF60;
   const RAW_USAGE_ID = 0x61;
@@ -412,6 +537,13 @@
   const CMD_BUF_CLEAR  = 0x04;
   const CMD_BUF_APPEND = 0x05;
   const CMD_BUF_PLAY   = 0x06;
+  const CMD_SLOT_SAVE  = 0x07;
+  const CMD_SLOT_PLAY  = 0x08;
+  const CMD_SLOT_CLEAR = 0x09;
+  const CMD_SLOT_INFO  = 0x0A;
+
+  const SLOT_COUNT = 4;
+  const SLOT_MAX_NOTES_DEFAULT = 252;
 
   const QMK_PITCH_NAMES = ["C", "DF", "D", "EF", "E", "F", "GF", "G", "AF", "A", "BF", "B"];
   const DISPLAY_PITCH_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
@@ -442,6 +574,10 @@
     return 440.0 * Math.pow(2, (midi - 69) / 12);
   }
 
+  function freqToMidi(freq) {
+    return Math.round(69 + 12 * Math.log2(freq / 440.0));
+  }
+
   function midiToDisplayName(midi) {
     const clamped = Math.max(0, Math.min(127, Math.round(midi)));
     const oct = Math.floor(clamped / 12) - 1;
@@ -449,7 +585,6 @@
   }
 
   function midiToQmkMacro(midi) {
-    // QMK musical_notes.h defines _C0 (MIDI 12) through _B8 (MIDI 119).
     let n = Math.round(midi);
     while (n < 12) n += 12;
     while (n > 119) n -= 12;
@@ -462,6 +597,60 @@
     const min = Math.floor(totalSec / 60);
     const sec = (totalSec % 60).toFixed(1).padStart(4, "0");
     return `${min}:${sec}`;
+  }
+
+  function writeVarLen(v) {
+    let val = Math.max(0, Math.round(v));
+    const out = [val & 0x7F];
+    while ((val >>>= 7) > 0) out.unshift((val & 0x7F) | 0x80);
+    return out;
+  }
+
+  // --- Standard MIDI File (.mid) Encoder (for Audio->MIDI export & Demo) ---
+  function encodeNotesToSmfBuffer(noteList, bpm = 120, trackTitle = "Transcribed Audio", program = 80) {
+    // noteList: [{ startSec, durationSec, midi, velocity (1..127) }]
+    const tpq = 480;
+    const secToTick = (sec) => Math.max(0, Math.round((sec * bpm * tpq) / 60));
+    const midiEvents = [];
+
+    for (const n of noteList) {
+      const m = Math.max(12, Math.min(119, Math.round(n.midi)));
+      const sTick = secToTick(n.startSec);
+      const eTick = Math.max(sTick + 12, secToTick(n.startSec + n.durationSec));
+      const vel = Math.max(20, Math.min(127, Math.round((n.amplitude ?? 0.8) * 127)));
+      midiEvents.push({ tick: sTick, type: "on", midi: m, vel });
+      midiEvents.push({ tick: eTick, type: "off", midi: m, vel: 0 });
+    }
+
+    // Sort events: at equal ticks, Note Off comes before Note On so retriggered notes articulate cleanly
+    midiEvents.sort((a, b) => a.tick - b.tick || (a.type === "off" ? -1 : 1) - (b.type === "off" ? -1 : 1));
+
+    const trk = [];
+    const safeTitle = (trackTitle || "Transcribed").replace(/[^\x20-\x7E]/g, "").slice(0, 48) || "Transcribed";
+    trk.push(0x00, 0xFF, 0x03, safeTitle.length, ...[...safeTitle].map((c) => c.charCodeAt(0)));
+    const us = Math.round(60000000 / Math.max(20, Math.min(255, bpm)));
+    trk.push(0x00, 0xFF, 0x51, 0x03, (us >> 16) & 0xFF, (us >> 8) & 0xFF, us & 0xFF);
+    trk.push(0x00, 0xC0, program & 0x7F);
+
+    let lastTick = 0;
+    for (const ev of midiEvents) {
+      const delta = Math.max(0, ev.tick - lastTick);
+      lastTick = ev.tick;
+      trk.push(...writeVarLen(delta), ev.type === "on" ? 0x90 : 0x80, ev.midi, ev.vel);
+    }
+    trk.push(0x00, 0xFF, 0x2F, 0x00);
+
+    const out = new Uint8Array(14 + 8 + trk.length);
+    const dv = new DataView(out.buffer);
+    out.set([0x4D, 0x54, 0x68, 0x64], 0);
+    dv.setUint32(4, 6, false);
+    dv.setUint16(8, 0, false);
+    dv.setUint16(10, 1, false);
+    dv.setUint16(12, tpq, false);
+    out.set([0x4D, 0x54, 0x72, 0x6B], 14);
+    dv.setUint32(18, trk.length, false);
+    out.set(trk, 22);
+    return out.buffer;
   }
 
   // --- Pure-JS Standard MIDI File (.mid) Binary Parser ---
@@ -509,7 +698,7 @@
       ticksPerBeat = Math.max(1, Math.round((fps * subFrames) / 2));
     }
 
-    const tempoChanges = [{ tick: 0, usPerBeat: 500000 }]; // Default 120 BPM
+    const tempoChanges = [{ tick: 0, usPerBeat: 500000 }];
     const rawTracks = [];
 
     for (let t = 0; t < numTracks && pos + 8 <= bytes.length; t++) {
@@ -526,7 +715,7 @@
       let trackName = "";
       let instrumentName = "";
       let program = -1;
-      const openNotes = new Map(); // key: (ch<<8)|pitch -> [{startTick, vel}]
+      const openNotes = new Map();
       const notes = [];
       const channelsUsed = new Set();
 
@@ -565,13 +754,7 @@
             if (stack && stack.length > 0) {
               const started = stack.shift();
               if (tick > started.startTick) {
-                notes.push({
-                  startTick: started.startTick,
-                  endTick: tick,
-                  midi: pitch,
-                  vel: started.vel,
-                  channel: ch
-                });
+                notes.push({ startTick: started.startTick, endTick: tick, midi: pitch, vel: started.vel, channel: ch });
               }
             }
           }
@@ -589,9 +772,7 @@
           const metaEnd = Math.min(trackEnd, pos + metaLen);
           if (metaType === 0x51 && metaLen === 3 && pos + 3 <= bytes.length) {
             const usPerBeat = (bytes[pos] << 16) | (bytes[pos + 1] << 8) | bytes[pos + 2];
-            if (usPerBeat > 0) {
-              tempoChanges.push({ tick, usPerBeat });
-            }
+            if (usPerBeat > 0) tempoChanges.push({ tick, usPerBeat });
           } else if (metaType === 0x03 || metaType === 0x04) {
             let text = "";
             for (let i = pos; i < metaEnd; i++) {
@@ -610,7 +791,6 @@
         }
       }
 
-      // Close any hanging notes at track end
       for (const [key, stack] of openNotes.entries()) {
         const pitch = key & 0x7F;
         const ch = key >> 8;
@@ -622,7 +802,6 @@
       }
 
       if (notes.length > 0) {
-        // If Format 0 packed multiple MIDI channels into one MTrk, split by channel so melody & drums separate cleanly!
         if (format === 0 && channelsUsed.size > 1) {
           const byCh = new Map();
           for (const n of notes) {
@@ -652,12 +831,9 @@
       pos = trackEnd;
     }
 
-    // Build piece-wise linear tick -> ms tempo map
     tempoChanges.sort((a, b) => a.tick - b.tick);
     const tempoSegments = [];
-    let accMs = 0;
-    let lastTick = 0;
-    let curUsPerBeat = 500000;
+    let accMs = 0, lastTick = 0, curUsPerBeat = 500000;
     for (const tc of tempoChanges) {
       if (tc.tick > lastTick) {
         accMs += ((tc.tick - lastTick) * curUsPerBeat) / (ticksPerBeat * 1000);
@@ -670,9 +846,7 @@
         tempoSegments.push({ tick: tc.tick, baseMs: accMs, usPerBeat: curUsPerBeat });
       }
     }
-    if (tempoSegments.length === 0) {
-      tempoSegments.push({ tick: 0, baseMs: 0, usPerBeat: 500000 });
-    }
+    if (!tempoSegments.length) tempoSegments.push({ tick: 0, baseMs: 0, usPerBeat: 500000 });
 
     function tickToMs(tick) {
       let seg = tempoSegments[0];
@@ -686,9 +860,7 @@
     let totalDurationMs = 0;
     for (const tr of rawTracks) {
       tr.notes.sort((a, b) => a.startTick - b.startTick || b.midi - a.midi);
-      let minPitch = 127, maxPitch = 0, pitchSum = 0;
-      let overlapCount = 0;
-      let maxEndSoFar = -1;
+      let minPitch = 127, maxPitch = 0, pitchSum = 0, overlapCount = 0, maxEndSoFar = -1;
       for (const n of tr.notes) {
         n.startMs = tickToMs(n.startTick);
         n.endMs = Math.max(n.startMs + 15, tickToMs(n.endTick));
@@ -705,19 +877,14 @@
       tr.polyRatio = overlapCount / tr.notes.length;
     }
 
-    // Score tracks to auto-pick the best lead melody
     for (const tr of rawTracks) {
       if (tr.isDrums) { tr.melodyScore = -999; continue; }
       let score = 0;
       const lower = (tr.name + " " + tr.instrument).toLowerCase();
-      if (/(melody|vocal|voice|lead|main|theme|sing|soprano|flute|violin|trumpet|oboe|choir)/.test(lower)) score += 45;
+      if (/(melody|vocal|voice|lead|main|theme|sing|soprano|flute|violin|trumpet|oboe|choir|transcribed)/.test(lower)) score += 45;
       if (/(bass|drum|perc|pad|chord|accomp|left|lh|fx)/.test(lower)) score -= 40;
-      // Prefer melody register (C4=60 .. C6=84)
-      const distFrom70 = Math.abs(tr.avgPitch - 70);
-      score += Math.max(0, 30 - distFrom70 * 1.3);
-      // Prefer mostly monophonic or light-chord lead over dense block-chord pads
+      score += Math.max(0, 30 - Math.abs(tr.avgPitch - 70) * 1.3);
       score += (1 - Math.min(1, tr.polyRatio)) * 22;
-      // Prefer tracks with meaningful note count
       score += Math.min(25, Math.log2(tr.notes.length + 1) * 3.5);
       tr.melodyScore = score;
     }
@@ -726,33 +893,191 @@
     return { format, ticksPerBeat, initialBpm, totalDurationMs, tracks: rawTracks };
   }
 
+  // --- Audio (.mp3 / .wav / .ogg) -> MIDI Engines (Spotify Basic Pitch CDN + Offline YIN DSP) ---
+  let basicPitchModulePromise = null;
+  let basicPitchInstancePromise = null;
+
+  async function loadBasicPitchLibrary() {
+    if (!basicPitchModulePromise) {
+      basicPitchModulePromise = import("https://esm.sh/@spotify/basic-pitch@1.0.1")
+        .catch(() => import("https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1/+esm"));
+    }
+    const mod = await basicPitchModulePromise;
+    if (!basicPitchInstancePromise) {
+      const modelUrl = "https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1/model/model.json";
+      basicPitchInstancePromise = Promise.resolve(new mod.BasicPitch(modelUrl));
+    }
+    const instance = await basicPitchInstancePromise;
+    return { mod, instance };
+  }
+
+  async function renderMono22050Slice(decodedAudioBuffer, startSec, durSec, useMelodyBandpass) {
+    const targetRate = 22050;
+    const clampedStart = Math.max(0, Math.min(decodedAudioBuffer.duration - 0.2, startSec));
+    const clampedDur = Math.max(0.5, Math.min(decodedAudioBuffer.duration - clampedStart, durSec));
+    const frameCount = Math.max(256, Math.ceil(clampedDur * targetRate));
+
+    const offline = new OfflineAudioContext(1, frameCount, targetRate);
+    const src = offline.createBufferSource();
+    src.buffer = decodedAudioBuffer;
+
+    if (useMelodyBandpass) {
+      const hp = offline.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 130;
+      hp.Q.value = 0.707;
+
+      const lp = offline.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 2800;
+      lp.Q.value = 0.707;
+
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(offline.destination);
+    } else {
+      src.connect(offline.destination);
+    }
+
+    src.start(0, clampedStart, clampedDur);
+    return await offline.startRendering();
+  }
+
+  // Pure-JS YIN Monophonic Pitch Detector (fast offline fallback)
+  function runYinPitchFrames(monoBuffer) {
+    const samples = monoBuffer.getChannelData(0);
+    const sr = monoBuffer.sampleRate;
+    const windowSize = 1024; // ~46 ms at 22050 Hz
+    const halfWin = 512;     // min freq ~43 Hz
+    const minTau = Math.floor(sr / 1800); // max freq ~1800 Hz (A#6)
+    const maxTau = Math.min(halfWin - 1, Math.floor(sr / 95)); // min freq ~95 Hz (G2)
+    const hop = 256;         // ~11.6 ms hop
+
+    // Peak normalize
+    let maxAbs = 0.0001;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > maxAbs) maxAbs = a;
+    }
+
+    const diff = new Float32Array(maxTau + 1);
+    const cmndf = new Float32Array(maxTau + 1);
+    const frames = [];
+
+    for (let offset = 0; offset + windowSize < samples.length; offset += hop) {
+      let energy = 0;
+      for (let i = 0; i < windowSize; i++) {
+        const v = samples[offset + i] / maxAbs;
+        energy += v * v;
+      }
+      const rms = Math.sqrt(energy / windowSize);
+      const timeSec = offset / sr;
+      if (rms < 0.025) {
+        frames.push({ timeSec, midi: -1, clarity: 0, rms });
+        continue;
+      }
+
+      cmndf[0] = 1;
+      let runningSum = 0;
+      for (let tau = 1; tau <= maxTau; tau++) {
+        let sum = 0;
+        for (let i = 0; i < halfWin; i++) {
+          const d = samples[offset + i] - samples[offset + i + tau];
+          sum += d * d;
+        }
+        diff[tau] = sum;
+        runningSum += sum;
+        cmndf[tau] = runningSum > 0 ? (sum * tau) / runningSum : 1;
+      }
+
+      let bestTau = -1;
+      let minVal = 1.0;
+      const targetAperiodicity = 0.35;
+      for (let tau = minTau; tau <= maxTau; tau++) {
+        if (cmndf[tau] < targetAperiodicity) {
+          while (tau + 1 <= maxTau && cmndf[tau + 1] < cmndf[tau]) tau++;
+          bestTau = tau;
+          minVal = cmndf[tau];
+          break;
+        }
+        if (cmndf[tau] < minVal) {
+          minVal = cmndf[tau];
+          bestTau = tau;
+        }
+      }
+
+      if (bestTau > 0 && minVal < 0.55) {
+        // Parabolic interpolation
+        let refinedTau = bestTau;
+        if (bestTau > 1 && bestTau < maxTau) {
+          const s0 = cmndf[bestTau - 1], s1 = cmndf[bestTau], s2 = cmndf[bestTau + 1];
+          const denom = 2 * s1 - s2 - s0;
+          if (Math.abs(denom) > 1e-6) refinedTau = bestTau + (s2 - s0) / (2 * denom);
+        }
+        const freq = sr / refinedTau;
+        const midi = freqToMidi(freq);
+        const clarity = Math.max(0, 1 - minVal);
+        frames.push({ timeSec, midi, clarity, rms });
+      } else {
+        frames.push({ timeSec, midi: -1, clarity: 0, rms });
+      }
+    }
+    return { hopSec: hop / sr, frames };
+  }
+
+  function yinFramesToNotes(yinData, clarityThreshold, onsetSensitivity, minNoteMs) {
+    const { hopSec, frames } = yinData;
+    if (!frames.length) return [];
+
+    // 3-frame median smoothing on voiced MIDI pitches to kill single-frame drum spikes
+    const smoothed = frames.map((f, i) => {
+      if (f.midi < 0 || f.clarity < clarityThreshold) return -1;
+      const p0 = frames[i - 1]?.clarity >= clarityThreshold ? frames[i - 1].midi : f.midi;
+      const p1 = f.midi;
+      const p2 = frames[i + 1]?.clarity >= clarityThreshold ? frames[i + 1].midi : f.midi;
+      return [p0, p1, p2].sort((a, b) => a - b)[1];
+    });
+
+    const notes = [];
+    let cur = null;
+    const rmsJumpFactor = 1.9 - onsetSensitivity * 0.7;
+
+    for (let i = 0; i < frames.length; i++) {
+      const m = smoothed[i];
+      const f = frames[i];
+      const prevRms = i > 0 ? frames[i - 1].rms : f.rms;
+      const isReattack = cur && m === cur.midi && prevRms > 0.01 && (f.rms / prevRms) > rmsJumpFactor;
+
+      if (m < 0) {
+        if (cur) { notes.push(cur); cur = null; }
+      } else if (!cur || cur.midi !== m || isReattack) {
+        if (cur) notes.push(cur);
+        cur = { startSec: f.timeSec, durationSec: hopSec, midi: m, amplitude: Math.min(1, f.rms * 2.2) };
+      } else {
+        cur.durationSec = (f.timeSec + hopSec) - cur.startSec;
+        if (f.rms * 2.2 > cur.amplitude) cur.amplitude = Math.min(1, f.rms * 2.2);
+      }
+    }
+    if (cur) notes.push(cur);
+
+    const minSec = minNoteMs / 1000;
+    return notes.filter((n) => n.durationSec >= minSec);
+  }
+
   // --- Monophonic Melody Extractor + Conditioner ---
   function buildMonophonicTimeline(midiData, selectedTrackIndices, opts) {
-    const {
-      includeDrums,
-      polyMode,      // "skyline" | "topOnset" | "arpeggio"
-      manualOctave,
-      autoOctave,
-      speedMult,
-      repeatGapMs,
-      startOffsetMs
-    } = opts;
+    const { includeDrums, polyMode, manualOctave, autoOctave, speedMult, repeatGapMs, startOffsetMs } = opts;
 
     const pool = [];
     for (const idx of selectedTrackIndices) {
       const tr = midiData.tracks[idx];
-      if (!tr) continue;
-      if (tr.isDrums && !includeDrums) continue;
+      if (!tr || (tr.isDrums && !includeDrums)) continue;
       for (const n of tr.notes) {
         if (!includeDrums && n.channel === 9) continue;
         const s = (n.startMs - startOffsetMs) / speedMult;
         const e = (n.endMs - startOffsetMs) / speedMult;
         if (e <= 0) continue;
-        pool.push({
-          startMs: Math.max(0, s),
-          endMs: Math.max(10, e),
-          midi: n.midi
-        });
+        pool.push({ startMs: Math.max(0, s), endMs: Math.max(10, e), midi: n.midi });
       }
     }
 
@@ -762,7 +1087,6 @@
 
     pool.sort((a, b) => a.startMs - b.startMs || b.midi - a.midi);
 
-    // Compute octave shift (manual + optional auto-fit into C4=60 .. C7=96)
     let autoShift = 0;
     if (autoOctave) {
       const pitches = pool.map((n) => n.midi).sort((a, b) => a - b);
@@ -772,10 +1096,8 @@
     }
     const totalOctShift = manualOctave + autoShift;
 
-    let monoNotes = []; // [{startMs, endMs, midi}]
-
+    let monoNotes = [];
     if (polyMode === "topOnset") {
-      // Trigger on note-ons that sit at or above currently sounding notes
       const active = [];
       for (const n of pool) {
         for (let i = active.length - 1; i >= 0; i--) {
@@ -792,7 +1114,6 @@
       }
       monoNotes = monoNotes.filter((n) => n.endMs - n.startMs >= 8);
     } else {
-      // Event-slice Sweep for Skyline or Chiptune Arpeggio
       const boundaries = new Set();
       for (const n of pool) {
         boundaries.add(Math.round(n.startMs * 10) / 10);
@@ -803,11 +1124,9 @@
       const active = [];
 
       for (let i = 0; i < times.length - 1; i++) {
-        const t0 = times[i];
-        const t1 = times[i + 1];
+        const t0 = times[i], t1 = times[i + 1];
         if (t1 - t0 < 4) continue;
 
-        let retriggeredTop = false;
         while (pIdx < pool.length && pool[pIdx].startMs <= t0 + 0.2) {
           active.push({ ...pool[pIdx], fresh: true });
           pIdx++;
@@ -819,17 +1138,10 @@
 
         if (polyMode === "arpeggio" && active.length > 1 && (t1 - t0) >= 55) {
           const uniquePitches = [...new Set(active.map((a) => a.midi))].sort((a, b) => a - b);
-          const stepMs = 45;
-          let cursor = t0;
-          let stepIdx = 0;
+          let cursor = t0, stepIdx = 0;
           while (cursor < t1 - 2) {
-            const next = Math.min(t1, cursor + stepMs);
-            monoNotes.push({
-              startMs: cursor,
-              endMs: next,
-              midi: uniquePitches[stepIdx % uniquePitches.length],
-              retrigger: true
-            });
+            const next = Math.min(t1, cursor + 45);
+            monoNotes.push({ startMs: cursor, endMs: next, midi: uniquePitches[stepIdx % uniquePitches.length], retrigger: true });
             cursor = next;
             stepIdx++;
           }
@@ -839,7 +1151,7 @@
           for (const a of active) {
             if (a.midi > top.midi || (a.midi === top.midi && a.fresh)) top = a;
           }
-          retriggeredTop = Boolean(top.fresh);
+          const retriggeredTop = Boolean(top.fresh);
           for (const a of active) a.fresh = false;
 
           const prev = monoNotes[monoNotes.length - 1];
@@ -852,16 +1164,11 @@
       }
     }
 
-    // Apply octave shift + repeated-note articulation gap + build timeline with explicit rests
     const events = [];
     let cursorMs = 0;
     if (monoNotes.length > 0 && monoNotes[0].startMs > 0) {
-      // Trim leading silence so playback starts promptly
       const leadTrim = monoNotes[0].startMs;
-      for (const n of monoNotes) {
-        n.startMs -= leadTrim;
-        n.endMs -= leadTrim;
-      }
+      for (const n of monoNotes) { n.startMs -= leadTrim; n.endMs -= leadTrim; }
     }
 
     for (let i = 0; i < monoNotes.length; i++) {
@@ -872,33 +1179,18 @@
       while (shiftedMidi > 119) shiftedMidi -= 12;
 
       if (cur.startMs > cursorMs + 8) {
-        events.push({
-          isRest: true,
-          midi: -1,
-          freq: 0,
-          startMs: cursorMs,
-          durationMs: cur.startMs - cursorMs
-        });
+        events.push({ isRest: true, midi: -1, freq: 0, startMs: cursorMs, durationMs: cur.startMs - cursorMs });
       }
 
       let endMs = cur.endMs;
-      // Insert articulation micro-gap if next note immediately repeats the exact same pitch
       if (repeatGapMs > 0 && next && (next.midi + totalOctShift * 12) === shiftedMidi && (next.startMs - endMs) < repeatGapMs) {
         const dur = endMs - cur.startMs;
         const actualGap = Math.min(repeatGapMs, Math.max(12, dur * 0.25));
-        if (dur > actualGap + 15) {
-          endMs = next.startMs - actualGap;
-        }
+        if (dur > actualGap + 15) endMs = next.startMs - actualGap;
       }
 
       const playDur = Math.max(12, endMs - cur.startMs);
-      events.push({
-        isRest: false,
-        midi: shiftedMidi,
-        freq: midiToFreq(shiftedMidi),
-        startMs: cur.startMs,
-        durationMs: playDur
-      });
+      events.push({ isRest: false, midi: shiftedMidi, freq: midiToFreq(shiftedMidi), startMs: cur.startMs, durationMs: playDur });
       cursorMs = cur.startMs + playDur;
     }
 
@@ -906,9 +1198,7 @@
     return { events, effectiveOctaveShift: totalOctShift, baseBpm: scaledBpm };
   }
 
-  // --- Convert Timeline Events -> QMK 1/64-beat Units (for Hardware Buffer & SONG(...) C Exporter) ---
   function timelineToQmkNotes(events, bpm, maxNotes) {
-    // In QMK audio.c: 64 units = 1 beat = (60000 / bpm) ms.
     const clampedBpm = Math.max(20, Math.min(255, bpm || 120));
     const msPerUnit = 60000 / (clampedBpm * 64);
     const out = [];
@@ -916,35 +1206,27 @@
       if (out.length >= maxNotes) break;
       const units = Math.max(1, Math.min(65535, Math.round(ev.durationMs / msPerUnit)));
       if (ev.isRest) {
-        // Merge consecutive rests
         if (out.length > 0 && out[out.length - 1].isRest) {
           out[out.length - 1].units = Math.min(65535, out[out.length - 1].units + units);
         } else {
           out.push({ isRest: true, macro: "_REST", freqX10: 0, units });
         }
       } else {
-        out.push({
-          isRest: false,
-          macro: midiToQmkMacro(ev.midi),
-          freqX10: Math.round(ev.freq * 10),
-          units
-        });
+        out.push({ isRest: false, macro: midiToQmkMacro(ev.midi), freqX10: Math.round(ev.freq * 10), units });
       }
     }
-    // Trim trailing rest
     while (out.length > 0 && out[out.length - 1].isRest) out.pop();
     return { bpm: clampedBpm, notes: out };
   }
 
   function generateQmkCCode(qmkData, rawName) {
     const ident = (rawName || "custom_midi_song").replace(/[^a-zA-Z0-9_]/g, "_").replace(/^[0-9]/, "_$&") || "custom_midi_song";
-    if (qmkData.notes.length === 0) {
-      return "// No notes selected.";
-    }
-    const lines = [];
-    lines.push(`// Generated by Moonlander MIDI Jukebox (${qmkData.notes.length} entries, ${qmkData.bpm} BPM).`);
-    lines.push(`// Durations use QMK 1/64-beat units (64 = 1 beat at ${qmkData.bpm} BPM).`);
-    lines.push(`float ${ident}[][2] = SONG(`);
+    if (qmkData.notes.length === 0) return "// No notes selected.";
+    const lines = [
+      `// Generated by Moonlander MIDI Jukebox (${qmkData.notes.length} entries, ${qmkData.bpm} BPM).`,
+      `// Durations use QMK 1/64-beat units (64 = 1 beat at ${qmkData.bpm} BPM).`,
+      `float ${ident}[][2] = SONG(`
+    ];
     let row = [];
     qmkData.notes.forEach((n, idx) => {
       const comma = idx < qmkData.notes.length - 1 ? "," : "";
@@ -954,67 +1236,32 @@
         row = [];
       }
     });
-    lines.push(`);`);
-    lines.push("");
-    lines.push(`// Playback snippet (e.g. inside process_record_user):`);
-    lines.push(`// audio_set_tempo(${qmkData.bpm});`);
-    lines.push(`// PLAY_SONG(${ident});`);
+    lines.push(`);`, "", `// Playback snippet:`, `// audio_set_tempo(${qmkData.bpm});`, `// PLAY_SONG(${ident});`);
     return lines.join("\n");
   }
 
-  // --- Built-in Demo SMF (.mid) Generator: Evangelion Intro in C Minor ---
   function buildEvangelionDemoMidiBuffer() {
-    const tpq = 64; // 64 ticks per quarter note matches QMK's 64 units/beat directly!
-    // [midiPitch (-1 = rest), durationTicks]
+    const tpq = 64;
     const seq = [
       [72, 64], [75, 64], [77, 48], [75, 48], [77, 32],
       [77, 32], [77, 32], [82, 32], [80, 32], [79, 16], [77, 32], [79, 64], [-1, 16],
       [79, 64], [82, 64], [84, 48], [77, 48], [75, 32],
       [82, 32], [82, 32], [79, 32], [82, 32], [82, 48], [84, 160]
     ];
-
-    function varLen(v) {
-      const out = [v & 0x7F];
-      while ((v >>= 7) > 0) out.unshift((v & 0x7F) | 0x80);
-      return out;
-    }
-
-    const trk = [];
-    // Track Name: "A Cruel Angel's Thesis (Intro)"
-    const title = "A Cruel Angel's Thesis (Intro)";
-    trk.push(0x00, 0xFF, 0x03, title.length, ...[...title].map((c) => c.charCodeAt(0)));
-    // Set Tempo: 76 BPM -> 789474 us/beat (0x0C0BE2)
-    const us = Math.round(60000000 / 76);
-    trk.push(0x00, 0xFF, 0x51, 0x03, (us >> 16) & 0xFF, (us >> 8) & 0xFF, us & 0xFF);
-    // Program Change: Choir Aahs (52)
-    trk.push(0x00, 0xC0, 52);
-
-    let pendingRest = 0;
+    const notes = [];
+    let tick = 0;
     for (const [pitch, dur] of seq) {
-      if (pitch < 0) {
-        pendingRest += dur;
-      } else {
-        trk.push(...varLen(pendingRest), 0x90, pitch, 100);
-        trk.push(...varLen(dur), 0x80, pitch, 0);
-        pendingRest = 0;
+      if (pitch >= 0) {
+        notes.push({
+          startSec: (tick * 60) / (76 * tpq),
+          durationSec: (dur * 60) / (76 * tpq),
+          midi: pitch,
+          amplitude: 0.85
+        });
       }
+      tick += dur;
     }
-    // End of Track
-    trk.push(0x00, 0xFF, 0x2F, 0x00);
-
-    const out = new Uint8Array(14 + 8 + trk.length);
-    const dv = new DataView(out.buffer);
-    // MThd
-    out.set([0x4D, 0x54, 0x68, 0x64], 0);
-    dv.setUint32(4, 6, false);
-    dv.setUint16(8, 0, false);   // Format 0
-    dv.setUint16(10, 1, false);  // 1 track
-    dv.setUint16(12, tpq, false);
-    // MTrk
-    out.set([0x4D, 0x54, 0x72, 0x6B], 14);
-    dv.setUint32(18, trk.length, false);
-    out.set(trk, 22);
-    return out.buffer;
+    return encodeNotesToSmfBuffer(notes, 76, "A Cruel Angel's Thesis (Intro)", 52);
   }
 
   // --- UI & Playback State ---
@@ -1023,14 +1270,34 @@
   let currentTimeline = { events: [], effectiveOctaveShift: 0, baseBpm: 120 };
   let currentQmk = { bpm: 120, notes: [] };
 
+  // Audio -> MIDI state
+  let loadedAudioBuffer = null;
+  let loadedAudioBaseName = "transcribed_audio";
+  let auditionSource = null;
+  let cachedBasicPitch = null; // { key, mod, frames, onsets, contours }
+  let cachedYin = null;        // { key, data }
+  let lastTranscribedSmf = null;
+
+  // WebHID & Persistent Slots state
   let hidDevice = null;
+  let firmwareProtocolVer = 0;
+  let slotMaxNotes = SLOT_MAX_NOTES_DEFAULT;
+  let slotsState = Array.from({ length: SLOT_COUNT }, (_, i) => ({
+    index: i,
+    valid: false,
+    noteCount: 0,
+    bpm: 120,
+    loop: false,
+    title: ""
+  }));
+
   let audioCtx = null;
   let activeOsc = null;
   let activeGain = null;
 
   let playbackState = {
     active: false,
-    mode: "idle", // "pc" | "usbStream" | "usbBuffer"
+    mode: "idle",
     startTimePerf: 0,
     offsetMs: 0,
     eventIdx: 0,
@@ -1047,6 +1314,25 @@
   const dropzone = el("dropzone");
   const fileInput = el("fileInput");
   const fileSummary = el("fileSummary");
+  const audioBox = el("audioBox");
+  const btnAuditionAudio = el("btnAuditionAudio");
+  const btnTranscribe = el("btnTranscribe");
+  const btnDownloadMid = el("btnDownloadMid");
+  const selAudioEngine = el("selAudioEngine");
+  const selAudioFilter = el("selAudioFilter");
+  const rngClipStart = el("rngClipStart");
+  const lblClipStart = el("lblClipStart");
+  const rngClipDur = el("rngClipDur");
+  const lblClipDur = el("lblClipDur");
+  const rngOnset = el("rngOnset");
+  const lblOnset = el("lblOnset");
+  const rngFrame = el("rngFrame");
+  const lblFrame = el("lblFrame");
+  const rngMinNote = el("rngMinNote");
+  const lblMinNote = el("lblMinNote");
+  const audioProgressWrap = el("audioProgressWrap");
+  const audioProgressBar = el("audioProgressBar");
+  const audioStatus = el("audioStatus");
   const trackList = el("trackList");
   const chkIncludeDrums = el("chkIncludeDrums");
   const selPolyMode = el("selPolyMode");
@@ -1073,19 +1359,20 @@
   const btnUsbStream = el("btnUsbStream");
   const btnStop = el("btnStop");
   const rngVolume = el("rngVolume");
+  const flashInfoBadge = el("flashInfoBadge");
+  const slotsGrid = el("slotsGrid");
   const txtSongName = el("txtSongName");
   const btnCopyC = el("btnCopyC");
   const btnDownloadH = el("btnDownloadH");
   const cOutput = el("cOutput");
 
-  // --- Environment & WebHID Check ---
   function checkEnvironment() {
     const warnings = [];
     if (location.protocol === "file:") {
       warnings.push("Opened via <code>file://</code> — Chromium may block WebHID permissions on file URLs. Double-click <code>jukebox/jukebox.cmd</code> to open on <code>http://localhost:8765</code>.");
     }
     if (!("hid" in navigator)) {
-      warnings.push("<code>navigator.hid</code> (WebHID) is unavailable in this browser. Use Chrome/Edge, or in Brave enable <code>brave://settings/content/hidDevices</code> (PC Speaker Preview and QMK C Export still work here).");
+      warnings.push("<code>navigator.hid</code> (WebHID) is unavailable in this browser. Use Chrome/Edge, or in Brave enable <code>brave://settings/content/hidDevices</code>.");
       btnConnect.disabled = true;
     }
     if (warnings.length > 0) {
@@ -1093,6 +1380,61 @@
       envBanner.style.display = "block";
     }
   }
+
+  // --- Persistent Slots UI ---
+  function renderSlotsGrid() {
+    slotsGrid.innerHTML = "";
+    const hasHid = Boolean(hidDevice && hidDevice.opened);
+    const supportsSlots = firmwareProtocolVer >= 2;
+    const hasNotes = currentQmk.notes.length > 0;
+
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      const s = slotsState[i];
+      const card = document.createElement("div");
+      card.className = "slot-card" + (s.valid ? " populated" : "");
+      const metaText = s.valid
+        ? `<strong>${(s.title || `slot_${i + 1}`).replace(/</g, "&lt;")}</strong> &bull; ${s.noteCount} notes @ ${s.bpm} BPM${s.loop ? " (Loop)" : ""}`
+        : `<span class="muted">Empty slot</span>`;
+
+      card.innerHTML = `
+        <div class="slot-head">
+          <span>Slot ${i + 1}</span>
+          <span class="keycap">MO(1) + ${i + 1}</span>
+        </div>
+        <div style="font-size:0.82rem; min-height:20px;">${metaText}</div>
+        <div class="btn-row" style="margin-top:auto;">
+          <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasNotes) ? "disabled" : ""}>
+            ${s.valid ? "Overwrite" : "Save Song"}
+          </button>
+          <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Play</button>
+          <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Clear</button>
+        </div>
+      `;
+      slotsGrid.appendChild(card);
+    }
+
+    if (hasHid && firmwareProtocolVer === 1) {
+      flashInfoBadge.textContent = "Firmware v1 detected — flash updated firmware to enable persistent MO(1) + 1..4 slots";
+      flashInfoBadge.className = "badge warn";
+    } else if (hasHid && firmwareProtocolVer >= 2) {
+      const used = slotsState.filter((s) => s.valid).length;
+      flashInfoBadge.textContent = `${used}/${SLOT_COUNT} Flash slots saved (max ${slotMaxNotes} notes/slot)`;
+      flashInfoBadge.className = "badge ok";
+    } else {
+      flashInfoBadge.textContent = "Hold MO(1) + press 1..4 on keyboard (up to 252 notes/slot)";
+      flashInfoBadge.className = "badge";
+    }
+  }
+
+  slotsGrid.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    const slotIdx = parseInt(btn.dataset.slot, 10);
+    const action = btn.dataset.action;
+    if (action === "save") await saveCurrentSongToSlot(slotIdx);
+    else if (action === "play") await playSavedSlot(slotIdx);
+    else if (action === "clear") await clearSavedSlot(slotIdx);
+  });
 
   // --- WebHID Transport ---
   function makePacket(cmd, payload = []) {
@@ -1118,28 +1460,72 @@
     }
   }
 
+  async function refreshAllSlotsInfo() {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    for (let i = 0; i < SLOT_COUNT; i++) {
+      await sendHidPacket(CMD_SLOT_INFO, [i]);
+    }
+  }
+
   function setHidConnected(dev, infoText) {
     hidDevice = dev;
     if (dev && dev.opened) {
       hidStatus.textContent = infoText || `Connected: ${dev.productName || "Moonlander"}`;
       hidStatus.className = "badge ok";
-      btnConnect.textContent = "Reconnect / Ping";
+      btnConnect.textContent = "Reconnect / Refresh";
     } else {
+      firmwareProtocolVer = 0;
       hidStatus.textContent = "Keyboard: Disconnected";
       hidStatus.className = "badge warn";
       btnConnect.textContent = "Connect Moonlander (WebHID)";
     }
     updateButtons();
+    renderSlotsGrid();
   }
 
   async function attachHidDevice(dev) {
     if (!dev.opened) await dev.open();
     dev.oninputreport = (ev) => {
       const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
-      if (data.length >= 9 && data[0] === MAGIC_0 && data[1] === MAGIC_1 && data[2] === 0x81) {
-        const ver = data[3];
+      if (data.length < 4 || data[0] !== MAGIC_0 || data[1] !== MAGIC_1) return;
+
+      if (data[2] === 0x81 && data.length >= 9) {
+        firmwareProtocolVer = data[3];
         const maxNotes = data[7] | (data[8] << 8);
-        setHidConnected(dev, `Moonlander Ready (v${ver}, ${maxNotes}-note RAM)`);
+        if (firmwareProtocolVer >= 2 && data.length >= 13) {
+          const flashKb = data[10] | (data[11] << 8);
+          slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
+          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, 4 Slots)`);
+          refreshAllSlotsInfo();
+        } else {
+          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${maxNotes}-note RAM)`);
+        }
+      } else if (data[2] === 0x8A && data.length >= 17) {
+        const sIdx = data[3];
+        if (sIdx < SLOT_COUNT) {
+          const valid = data[4] === 1;
+          const noteCount = data[5] | (data[6] << 8);
+          const bpm = data[7] || 120;
+          const loop = data[8] !== 0;
+          let title = "";
+          for (let k = 9; k < 17 && data[k] !== 0; k++) {
+            if (data[k] >= 32 && data[k] < 127) title += String.fromCharCode(data[k]);
+          }
+          slotsState[sIdx] = { index: sIdx, valid, noteCount, bpm, loop, title };
+          renderSlotsGrid();
+        }
+      } else if (data[2] === 0x87 && data.length >= 8) {
+        const ok = data[3] === 0;
+        const sIdx = data[4];
+        const savedNotes = data[5] | (data[6] << 8);
+        if (ok) {
+          modeReadout.textContent = savedNotes > 0
+            ? `Saved ${savedNotes} notes to Slot ${sIdx + 1} — press MO(1) + ${sIdx + 1} anytime on your keyboard!`
+            : `Cleared Slot ${sIdx + 1}.`;
+        } else {
+          modeReadout.textContent = `Flash write failed for Slot ${sIdx + 1}.`;
+        }
+        refreshAllSlotsInfo();
       }
     };
     setHidConnected(dev, `Connected: ${dev.productName || "ZSA Keyboard"} (pinging...)`);
@@ -1159,9 +1545,7 @@
           { usagePage: RAW_USAGE_PAGE, usage: RAW_USAGE_ID }
         ]
       });
-      if (devices && devices.length > 0) {
-        await attachHidDevice(devices[0]);
-      }
+      if (devices && devices.length > 0) await attachHidDevice(devices[0]);
     } catch (err) {
       modeReadout.textContent = `WebHID error: ${err.message}`;
     }
@@ -1169,9 +1553,7 @@
 
   if ("hid" in navigator) {
     navigator.hid.getDevices().then((devs) => {
-      const match = devs.find((d) =>
-        d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID)
-      );
+      const match = devs.find((d) => d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID));
       if (match) attachHidDevice(match).catch(() => {});
     });
     navigator.hid.addEventListener("disconnect", (e) => {
@@ -1179,13 +1561,21 @@
     });
   }
 
-  // --- WebAudio PC Speaker Chiptune Preview ---
+  // --- WebAudio PC Speaker Chiptune Preview + Audio Clip Audition ---
   function ensureAudioCtx() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       audioCtx = new AC();
     }
     if (audioCtx.state === "suspended") audioCtx.resume();
+  }
+
+  function stopAuditionClip() {
+    if (auditionSource) {
+      try { auditionSource.stop(); auditionSource.disconnect(); } catch (_) {}
+      auditionSource = null;
+      btnAuditionAudio.textContent = "Play Audio Clip";
+    }
   }
 
   function stopPcTone() {
@@ -1222,8 +1612,9 @@
     activeGain = gain;
   }
 
-  // --- Playback Engine (PC Preview, Live USB Stream, Hardware Buffer Upload) ---
+  // --- Playback & Persistent Slot Upload Actions ---
   async function stopPlayback(sendUsbStop = true) {
+    stopAuditionClip();
     if (playbackState.timerId) clearTimeout(playbackState.timerId);
     if (playbackState.rafId) cancelAnimationFrame(playbackState.rafId);
     playbackState.active = false;
@@ -1252,7 +1643,6 @@
     stopPlayback(mode === "usbStream");
     const evs = currentTimeline.events;
     if (!evs.length) return;
-
     if (mode === "pc" || chkAlsoPcAudio.checked) ensureAudioCtx();
 
     let idx = evs.findIndex((e) => e.startMs + e.durationMs > startAtMs);
@@ -1288,9 +1678,7 @@
       const remainingDur = Math.max(12, Math.round((ev.startMs + ev.durationMs) - nowElapsed));
       if (ev.isRest) {
         stopPcTone();
-        if (mode === "usbStream") {
-          sendHidPacket(CMD_TONE, [0, 0, 0, 0]);
-        }
+        if (mode === "usbStream") sendHidPacket(CMD_TONE, [0, 0, 0, 0]);
         nowPlayingNote.textContent = "REST";
         nowPlayingNote.className = "badge";
       } else {
@@ -1300,10 +1688,7 @@
           playPcTone(ev.freq, remainingDur);
         }
         if (mode === "usbStream") {
-          sendHidPacket(CMD_TONE, [
-            freqX10 & 0xFF, (freqX10 >> 8) & 0xFF,
-            watchdogMs & 0xFF, (watchdogMs >> 8) & 0xFF
-          ]);
+          sendHidPacket(CMD_TONE, [freqX10 & 0xFF, (freqX10 >> 8) & 0xFF, watchdogMs & 0xFF, (watchdogMs >> 8) & 0xFF]);
         }
         nowPlayingNote.textContent = `${midiToDisplayName(ev.midi)} (${ev.freq.toFixed(1)} Hz)`;
         nowPlayingNote.className = "badge ok";
@@ -1326,15 +1711,9 @@
     renderTick();
   }
 
-  async function uploadAndPlayBuffer() {
-    if (!hidDevice || !hidDevice.opened || !currentQmk.notes.length) return;
-    await stopPlayback(true);
-    const notes = currentQmk.notes.slice(0, 512);
-    modeReadout.textContent = `Uploading ${notes.length} notes to Moonlander SRAM...`;
-
+  async function uploadNotesToRamBuffer(notes) {
     await sendHidPacket(CMD_BUF_CLEAR);
     await new Promise((r) => setTimeout(r, 15));
-
     for (let i = 0; i < notes.length; i += 7) {
       const slice = notes.slice(i, i + 7);
       const payload = [slice.length];
@@ -1343,28 +1722,73 @@
         payload.push(n.units & 0xFF, (n.units >> 8) & 0xFF);
       }
       const ok = await sendHidPacket(CMD_BUF_APPEND, payload);
-      if (!ok) {
-        modeReadout.textContent = "USB upload interrupted.";
-        return;
-      }
+      if (!ok) return false;
     }
+    return true;
+  }
 
-    const loopByte = chkLoop.checked ? 1 : 0;
-    await sendHidPacket(CMD_BUF_PLAY, [currentQmk.bpm & 0xFF, loopByte]);
-    await sendHidPacket(CMD_PING);
+  async function uploadAndPlayBuffer() {
+    if (!hidDevice || !hidDevice.opened || !currentQmk.notes.length) return;
+    await stopPlayback(true);
+    const notes = currentQmk.notes.slice(0, 512);
+    modeReadout.textContent = `Uploading ${notes.length} notes to Moonlander SRAM...`;
+    const ok = await uploadNotesToRamBuffer(notes);
+    if (!ok) { modeReadout.textContent = "USB upload interrupted."; return; }
 
+    await sendHidPacket(CMD_BUF_PLAY, [currentQmk.bpm & 0xFF, chkLoop.checked ? 1 : 0]);
     playbackState.active = true;
     playbackState.mode = "usbBuffer";
     btnStop.disabled = false;
-    nowPlayingNote.textContent = `Hardware Buffer (${notes.length} notes @ ${currentQmk.bpm} BPM)`;
+    nowPlayingNote.textContent = `RAM Buffer (${notes.length} notes @ ${currentQmk.bpm} BPM)`;
     nowPlayingNote.className = "badge ok";
-    modeReadout.textContent = "Playing autonomously on Moonlander hardware timer (press Stop or PLAY_EVANGELION key to halt).";
+    modeReadout.textContent = "Playing autonomously from Moonlander RAM.";
+  }
+
+  async function saveCurrentSongToSlot(slotIdx) {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || !currentQmk.notes.length) return;
+    await stopPlayback(true);
+    const notes = currentQmk.notes.slice(0, slotMaxNotes);
+    while (notes.length > 0 && notes[notes.length - 1].isRest) notes.pop();
+    if (!notes.length) return;
+
+    modeReadout.textContent = `Uploading ${notes.length} notes & flashing to Slot ${slotIdx + 1} (MO(1) + ${slotIdx + 1})...`;
+    const ok = await uploadNotesToRamBuffer(notes);
+    if (!ok) { modeReadout.textContent = "USB upload interrupted before Flash save."; return; }
+
+    await new Promise((r) => setTimeout(r, 15));
+    const cleanTag = (txtSongName.value || `slot_${slotIdx + 1}`).replace(/[^\x20-\x7E]/g, "").slice(0, 7);
+    const titleBytes = Array.from({ length: 8 }, (_, k) => (k < cleanTag.length ? cleanTag.charCodeAt(k) : 0));
+    await sendHidPacket(CMD_SLOT_SAVE, [
+      slotIdx & 0xFF,
+      currentQmk.bpm & 0xFF,
+      chkLoop.checked ? 1 : 0,
+      ...titleBytes
+    ]);
+  }
+
+  async function playSavedSlot(slotIdx) {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    await stopPlayback(false);
+    await sendHidPacket(CMD_SLOT_PLAY, [slotIdx & 0xFF]);
+    playbackState.active = true;
+    playbackState.mode = "usbBuffer";
+    btnStop.disabled = false;
+    const s = slotsState[slotIdx];
+    nowPlayingNote.textContent = `Slot ${slotIdx + 1}: ${s?.title || ""}`;
+    nowPlayingNote.className = "badge ok";
+    modeReadout.textContent = `Playing saved Slot ${slotIdx + 1} (same as pressing MO(1) + ${slotIdx + 1} on keyboard).`;
+  }
+
+  async function clearSavedSlot(slotIdx) {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    await stopPlayback(false);
+    modeReadout.textContent = `Clearing Slot ${slotIdx + 1}...`;
+    await sendHidPacket(CMD_SLOT_CLEAR, [slotIdx & 0xFF]);
   }
 
   // --- Piano Roll Canvas Renderer ---
   function drawPianoRoll(playheadMs = 0) {
-    const w = canvas.width;
-    const h = canvas.height;
+    const w = canvas.width, h = canvas.height;
     ctx2d.clearRect(0, 0, w, h);
 
     const evs = currentTimeline.events;
@@ -1385,7 +1809,6 @@
     const span = Math.max(12, maxM - minM + 4);
     const baseM = Math.max(0, minM - 2);
 
-    // Grid lines
     ctx2d.strokeStyle = "rgba(168, 85, 247, 0.12)";
     ctx2d.lineWidth = 1;
     for (let i = 1; i < 4; i++) {
@@ -1399,7 +1822,6 @@
       const normY = 1 - (e.midi - baseM) / span;
       const bh = Math.max(5, Math.min(14, (h / span) * 0.9));
       const y = Math.max(2, Math.min(h - bh - 2, normY * (h - 10) + 5 - bh / 2));
-
       const active = playheadMs > 0 && playheadMs >= e.startMs && playheadMs < e.startMs + e.durationMs;
       ctx2d.fillStyle = active ? "#4ade80" : "#a855f7";
       ctx2d.fillRect(x, y, bw, bh);
@@ -1409,10 +1831,7 @@
       const px = (playheadMs / totalMs) * w;
       ctx2d.strokeStyle = "#4ade80";
       ctx2d.lineWidth = 2;
-      ctx2d.beginPath();
-      ctx2d.moveTo(px, 0);
-      ctx2d.lineTo(px, h);
-      ctx2d.stroke();
+      ctx2d.beginPath(); ctx2d.moveTo(px, 0); ctx2d.lineTo(px, h); ctx2d.stroke();
     }
   }
 
@@ -1428,7 +1847,7 @@
     }
   });
 
-  // --- Recompute Conversion & Refresh UI ---
+  // --- Recompute & Render ---
   function updateButtons() {
     const hasNotes = currentTimeline.events.some((e) => !e.isRest);
     const hasHid = Boolean(hidDevice && hidDevice.opened);
@@ -1438,6 +1857,7 @@
     btnStop.disabled = !(playbackState.active || hasHid);
     btnCopyC.disabled = !hasNotes;
     btnDownloadH.disabled = !hasNotes;
+    renderSlotsGrid();
   }
 
   function recomputeMelody() {
@@ -1469,12 +1889,13 @@
     const pitchedCount = currentTimeline.events.filter((e) => !e.isRest).length;
     const totalMs = getTotalTimelineMs();
     const octNote = currentTimeline.effectiveOctaveShift !== manualOctave
-      ? ` (effective octave ${currentTimeline.effectiveOctaveShift >= 0 ? "+" : ""}${currentTimeline.effectiveOctaveShift} with auto-fit)`
+      ? ` (effective octave ${currentTimeline.effectiveOctaveShift >= 0 ? "+" : ""}${currentTimeline.effectiveOctaveShift})`
       : "";
+    const slotFit = Math.min(currentQmk.notes.length, slotMaxNotes);
 
     convStats.textContent =
-      `Full stream: ${pitchedCount} notes (${formatTime(totalMs)}) @ ${currentTimeline.baseBpm} BPM${octNote} | ` +
-      `Buffer & C export: ${currentQmk.notes.length}/${maxNotes} QMK entries.`;
+      `Stream: ${pitchedCount} notes (${formatTime(totalMs)}) @ ${currentTimeline.baseBpm} BPM${octNote} | ` +
+      `RAM/C: ${currentQmk.notes.length}/${maxNotes} | Flash Slot: ${slotFit}/${slotMaxNotes} entries.`;
 
     timeReadout.textContent = `0:00.0 / ${formatTime(totalMs)}`;
     cOutput.value = generateQmkCCode(currentQmk, txtSongName.value);
@@ -1485,7 +1906,7 @@
   function renderTrackList() {
     trackList.innerHTML = "";
     if (!currentMidi || !currentMidi.tracks.length) {
-      trackList.innerHTML = `<div class="muted">No playable note tracks found in this MIDI file.</div>`;
+      trackList.innerHTML = `<div class="muted">No playable note tracks found.</div>`;
       return;
     }
 
@@ -1494,11 +1915,11 @@
       div.className = "track-item" + (selectedTracks.has(idx) ? " selected" : "");
       const rangeStr = `${midiToDisplayName(tr.minPitch)}–${midiToDisplayName(tr.maxPitch)}`;
       const polyPct = Math.round(tr.polyRatio * 100);
-      const instr = tr.instrument ? ` • ${tr.instrument}` : "";
+      const instr = tr.instrument ? ` &bull; ${tr.instrument}` : "";
       div.innerHTML = `
         <div>
           <div style="font-weight:600;">#${idx + 1}: ${tr.name.replace(/</g, "&lt;")}</div>
-          <div class="track-meta">${tr.notes.length} notes • ${rangeStr} • ${polyPct}% polyphony${instr}</div>
+          <div class="track-meta">${tr.notes.length} notes &bull; ${rangeStr} &bull; ${polyPct}% polyphony${instr}</div>
         </div>
         <input type="checkbox" ${selectedTracks.has(idx) ? "checked" : ""} />
       `;
@@ -1517,8 +1938,12 @@
     });
   }
 
-  function loadMidiBuffer(buffer, filename) {
+  function loadMidiBuffer(buffer, filename, keepAudioPanel = false) {
     stopPlayback(false);
+    if (!keepAudioPanel) {
+      audioBox.style.display = "none";
+      loadedAudioBuffer = null;
+    }
     try {
       currentMidi = parseMidiFile(buffer);
     } catch (err) {
@@ -1530,31 +1955,183 @@
     rngStartSec.max = String(maxSec);
     rngStartSec.value = "0";
 
-    // Auto-pick best lead melody track
     selectedTracks.clear();
-    let bestIdx = 0;
-    let bestScore = -Infinity;
+    let bestIdx = 0, bestScore = -Infinity;
     currentMidi.tracks.forEach((tr, idx) => {
-      if (tr.melodyScore > bestScore) {
-        bestScore = tr.melodyScore;
-        bestIdx = idx;
-      }
+      if (tr.melodyScore > bestScore) { bestScore = tr.melodyScore; bestIdx = idx; }
     });
     if (currentMidi.tracks.length > 0) selectedTracks.add(bestIdx);
 
     const cleanIdent = filename
-      .replace(/\.(mid|midi)$/i, "")
+      .replace(/\.(mid|midi|mp3|wav|ogg|m4a|flac|webm)$/i, "")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "custom_midi_song";
+      .replace(/^_+|_+$/g, "") || "custom_song";
     txtSongName.value = cleanIdent;
 
-    fileSummary.textContent =
-      `Loaded "${filename}" — Format ${currentMidi.format}, ${currentMidi.tracks.length} track(s), ` +
-      `${currentMidi.initialBpm} BPM, duration ${formatTime(currentMidi.totalDurationMs)}.`;
+    if (!keepAudioPanel) {
+      fileSummary.textContent =
+        `Loaded MIDI "${filename}" — Format ${currentMidi.format}, ${currentMidi.tracks.length} track(s), ` +
+        `${currentMidi.initialBpm} BPM, duration ${formatTime(currentMidi.totalDurationMs)}.`;
+    }
 
     renderTrackList();
     recomputeMelody();
+  }
+
+  // --- Audio File Loading & Audio->MIDI Transcription Flow ---
+  function syncAudioSliderLabels() {
+    lblClipStart.textContent = parseFloat(rngClipStart.value).toFixed(1) + "s";
+    lblClipDur.textContent = parseFloat(rngClipDur.value).toFixed(1) + "s";
+    lblOnset.textContent = parseFloat(rngOnset.value).toFixed(2);
+    lblFrame.textContent = parseFloat(rngFrame.value).toFixed(2);
+    lblMinNote.textContent = parseInt(rngMinNote.value, 10) + " ms";
+  }
+
+  function applyCachedTranscriptionToMidi() {
+    const engine = selAudioEngine.value;
+    const onsetThresh = parseFloat(rngOnset.value) || 0.45;
+    const frameThresh = parseFloat(rngFrame.value) || 0.30;
+    const minNoteMs = parseInt(rngMinNote.value, 10) || 70;
+    let extractedNotes = [];
+
+    if (engine === "basicPitch" && cachedBasicPitch) {
+      const { mod, frames, onsets, contours } = cachedBasicPitch;
+      const minFrames = Math.max(2, Math.round(minNoteMs / 11.6));
+      const poly = mod.outputToNotesPoly(frames, onsets, onsetThresh, frameThresh, minFrames);
+      const withBends = mod.addPitchBendsToNoteEvents ? mod.addPitchBendsToNoteEvents(contours, poly) : poly;
+      const timed = mod.noteFramesToTime(withBends);
+      extractedNotes = timed.map((n) => ({
+        startSec: n.startTimeSeconds,
+        durationSec: n.durationSeconds,
+        midi: n.pitchMidi,
+        amplitude: n.amplitude ?? 0.8
+      }));
+    } else if (engine === "yin" && cachedYin) {
+      extractedNotes = yinFramesToNotes(cachedYin.data, frameThresh, onsetThresh, minNoteMs);
+    } else {
+      return;
+    }
+
+    if (extractedNotes.length === 0) {
+      audioStatus.textContent = "0 notes met current thresholds — try lowering Onset Threshold or Confidence.";
+      btnDownloadMid.disabled = true;
+      return;
+    }
+
+    lastTranscribedSmf = encodeNotesToSmfBuffer(extractedNotes, 120, loadedAudioBaseName, 80);
+    btnDownloadMid.disabled = false;
+    audioStatus.textContent =
+      `Transcribed ${extractedNotes.length} MIDI notes (${engine === "basicPitch" ? "Spotify Basic Pitch AI" : "Offline YIN DSP"}). ` +
+      `Adjust sliders above to refine live, or click "Download .mid".`;
+    loadMidiBuffer(lastTranscribedSmf, `${loadedAudioBaseName}.mid`, true);
+  }
+
+  async function runAudioTranscription() {
+    if (!loadedAudioBuffer) return;
+    stopPlayback(false);
+    const engine = selAudioEngine.value;
+    const filterMode = selAudioFilter.value;
+    const startSec = parseFloat(rngClipStart.value) || 0;
+    const durSec = parseFloat(rngClipDur.value) || 30;
+    const sliceKey = `${startSec.toFixed(2)}:${durSec.toFixed(2)}:${filterMode}`;
+
+    btnTranscribe.disabled = true;
+    try {
+      audioStatus.textContent = "Resampling & filtering audio slice to 22,050 Hz mono...";
+      const mono22k = await renderMono22050Slice(loadedAudioBuffer, startSec, durSec, filterMode === "melody");
+
+      if (engine === "basicPitch") {
+        audioProgressWrap.style.display = "block";
+        audioProgressBar.style.width = "4%";
+        audioStatus.textContent = "Loading Spotify Basic Pitch neural model (~1 MB from CDN)...";
+        try {
+          const { mod, instance } = await loadBasicPitchLibrary();
+          const frames = [], onsets = [], contours = [];
+          audioStatus.textContent = "Running Basic Pitch neural transcription in browser...";
+          await instance.evaluateModel(
+            mono22k,
+            (f, o, c) => {
+              frames.push(...f);
+              onsets.push(...o);
+              contours.push(...c);
+            },
+            (pct) => {
+              const p = Math.max(5, Math.min(100, Math.round(pct * 100)));
+              audioProgressBar.style.width = `${p}%`;
+              audioStatus.textContent = `Transcribing with Spotify Basic Pitch: ${p}%...`;
+            }
+          );
+          cachedBasicPitch = { key: sliceKey, mod, frames, onsets, contours };
+          audioProgressWrap.style.display = "none";
+          applyCachedTranscriptionToMidi();
+        } catch (cdnErr) {
+          console.warn("Basic Pitch CDN/WebGL error, falling back to offline YIN DSP:", cdnErr);
+          audioProgressWrap.style.display = "none";
+          selAudioEngine.value = "yin";
+          audioStatus.textContent = `Basic Pitch unavailable (${cdnErr.message}); falling back to Offline YIN Pitch Tracker...`;
+          cachedYin = { key: sliceKey, data: runYinPitchFrames(mono22k) };
+          applyCachedTranscriptionToMidi();
+        }
+      } else {
+        audioStatus.textContent = "Running Offline YIN fundamental pitch tracker...";
+        await new Promise((r) => setTimeout(r, 15));
+        cachedYin = { key: sliceKey, data: runYinPitchFrames(mono22k) };
+        applyCachedTranscriptionToMidi();
+      }
+    } catch (err) {
+      audioProgressWrap.style.display = "none";
+      audioStatus.textContent = `Transcription error: ${err.message}`;
+    } finally {
+      btnTranscribe.disabled = false;
+    }
+  }
+
+  async function loadAudioFileBuffer(arrayBuffer, filename) {
+    stopPlayback(false);
+    ensureAudioCtx();
+    fileSummary.textContent = `Decoding audio "${filename}"...`;
+    try {
+      const copyBuf = arrayBuffer.slice(0);
+      loadedAudioBuffer = await audioCtx.decodeAudioData(copyBuf);
+    } catch (err) {
+      fileSummary.textContent = `Could not decode audio file "${filename}": ${err.message}`;
+      return;
+    }
+
+    loadedAudioBaseName = filename.replace(/\.[^.]+$/, "") || "transcribed_audio";
+    cachedBasicPitch = null;
+    cachedYin = null;
+    lastTranscribedSmf = null;
+    btnDownloadMid.disabled = true;
+
+    const totalSec = loadedAudioBuffer.duration;
+    rngClipStart.max = String(Math.max(0, Math.floor(totalSec - 1)));
+    rngClipStart.value = "0";
+    rngClipDur.max = String(Math.max(5, Math.min(120, Math.ceil(totalSec))));
+    rngClipDur.value = String(Math.min(30, Math.max(5, Math.ceil(totalSec))));
+    syncAudioSliderLabels();
+
+    fileSummary.textContent =
+      `Loaded audio "${filename}" — ${formatTime(totalSec * 1000)} (${loadedAudioBuffer.sampleRate} Hz, ${loadedAudioBuffer.numberOfChannels} ch).`;
+    audioBox.style.display = "flex";
+
+    // Automatically run initial transcription right away
+    await runAudioTranscription();
+  }
+
+  async function handleDroppedOrPickedFile(file) {
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    const header = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+    const isSmf = header.length === 4 &&
+      header[0] === 0x4D && header[1] === 0x54 && header[2] === 0x68 && header[3] === 0x64;
+
+    if (isSmf || /\.(mid|midi)$/i.test(file.name)) {
+      loadMidiBuffer(buf, file.name, false);
+    } else {
+      await loadAudioFileBuffer(buf, file.name);
+    }
   }
 
   // --- Event Listeners ---
@@ -1564,17 +2141,63 @@
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    const file = e.dataTransfer?.files?.[0];
-    if (file) file.arrayBuffer().then((buf) => loadMidiBuffer(buf, file.name));
+    handleDroppedOrPickedFile(e.dataTransfer?.files?.[0]);
   });
-  fileInput.addEventListener("change", () => {
-    const file = fileInput.files?.[0];
-    if (file) file.arrayBuffer().then((buf) => loadMidiBuffer(buf, file.name));
-  });
+  fileInput.addEventListener("change", () => handleDroppedOrPickedFile(fileInput.files?.[0]));
 
   btnDemo.addEventListener("click", () => {
-    const demoBuf = buildEvangelionDemoMidiBuffer();
-    loadMidiBuffer(demoBuf, "evangelion_intro_demo.mid");
+    loadMidiBuffer(buildEvangelionDemoMidiBuffer(), "evangelion_intro_demo.mid", false);
+  });
+
+  btnAuditionAudio.addEventListener("click", () => {
+    if (!loadedAudioBuffer) return;
+    if (auditionSource) { stopAuditionClip(); return; }
+    stopPlayback(false);
+    ensureAudioCtx();
+    const s = parseFloat(rngClipStart.value) || 0;
+    const d = Math.min(loadedAudioBuffer.duration - s, parseFloat(rngClipDur.value) || 30);
+    if (d <= 0) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = loadedAudioBuffer;
+    src.connect(audioCtx.destination);
+    src.onended = () => { if (auditionSource === src) stopAuditionClip(); };
+    src.start(0, s, d);
+    auditionSource = src;
+    btnAuditionAudio.textContent = "Stop Audio Clip";
+  });
+
+  btnTranscribe.addEventListener("click", () => runAudioTranscription());
+
+  btnDownloadMid.addEventListener("click", () => {
+    if (!lastTranscribedSmf) return;
+    const blob = new Blob([lastTranscribedSmf], { type: "audio/midi" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${loadedAudioBaseName}.mid`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  [rngClipStart, rngClipDur].forEach((ctrl) => {
+    ctrl.addEventListener("input", syncAudioSliderLabels);
+  });
+  [rngOnset, rngFrame, rngMinNote].forEach((ctrl) => {
+    ctrl.addEventListener("input", () => {
+      syncAudioSliderLabels();
+      const sliceKey = `${parseFloat(rngClipStart.value).toFixed(2)}:${parseFloat(rngClipDur.value).toFixed(2)}:${selAudioFilter.value}`;
+      if ((selAudioEngine.value === "basicPitch" && cachedBasicPitch?.key === sliceKey) ||
+          (selAudioEngine.value === "yin" && cachedYin?.key === sliceKey)) {
+        applyCachedTranscriptionToMidi();
+      }
+    });
+  });
+  selAudioEngine.addEventListener("change", () => {
+    const sliceKey = `${parseFloat(rngClipStart.value).toFixed(2)}:${parseFloat(rngClipDur.value).toFixed(2)}:${selAudioFilter.value}`;
+    if ((selAudioEngine.value === "basicPitch" && cachedBasicPitch?.key === sliceKey) ||
+        (selAudioEngine.value === "yin" && cachedYin?.key === sliceKey)) {
+      applyCachedTranscriptionToMidi();
+    }
   });
 
   [chkIncludeDrums, selPolyMode, rngOctave, rngSpeed, rngGap, rngStartSec, numMaxNotes, chkAutoOctave].forEach((ctrl) => {
@@ -1615,6 +2238,7 @@
   });
 
   checkEnvironment();
+  renderSlotsGrid();
 })();
 </script>
 </body>
