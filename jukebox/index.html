@@ -321,21 +321,84 @@
     }
     .slots-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 10px;
+    }
+    @media (max-width: 1020px) {
+      .slots-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .slots-grid { grid-template-columns: 1fr; }
     }
     .slot-card {
       background: var(--panel-2);
       border: 1px solid #3a2d66;
       border-radius: 10px;
-      padding: 11px 13px;
+      padding: 10px 11px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
+      transition: border-color 0.14s, background 0.14s, transform 0.1s;
     }
     .slot-card.populated {
-      border-color: rgba(74, 222, 128, 0.55);
+      border-color: rgba(74, 222, 128, 0.52);
       background: linear-gradient(180deg, rgba(74, 222, 128, 0.08), var(--panel-2));
+    }
+    .slot-card.swap-source {
+      border-color: var(--amber);
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45);
+      background: linear-gradient(180deg, rgba(251, 191, 36, 0.12), var(--panel-2));
+    }
+    .slot-card.drag-target {
+      border-color: var(--accent-2);
+      border-style: dashed;
+      transform: translateY(-1px);
+    }
+    .slot-card[draggable="true"] {
+      cursor: grab;
+    }
+    .slot-card[draggable="true"]:active {
+      cursor: grabbing;
+    }
+    .slot-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: auto;
+    }
+    .slot-actions button {
+      padding: 4px 8px;
+      font-size: 0.75rem;
+    }
+    .swap-hint {
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(251, 191, 36, 0.12);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+      font-size: 0.82rem;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    details.card summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #e9d5ff;
+    }
+    details.card summary::-webkit-details-marker {
+      display: none;
+    }
+    details.card[open] summary {
+      margin-bottom: 10px;
     }
     .slot-head {
       display: flex;
@@ -461,7 +524,7 @@
       </div>
 
       <div class="card">
-        <h2>2. Monophonic Buzzer Conversion Settings</h2>
+        <h2>2. Monophonic Buzzer Tuning</h2>
         <div class="controls-grid">
           <label class="ctrl">
             Chord / Polyphony Mode
@@ -482,10 +545,6 @@
           <label class="ctrl">
             <span>Repeated-Note Gap: <span id="lblGap" class="val">35 ms</span></span>
             <input type="range" id="rngGap" min="0" max="80" step="5" value="35" />
-          </label>
-          <label class="ctrl">
-            Max Notes (RAM Buffer / C Export)
-            <input type="number" id="numMaxNotes" min="16" max="512" step="16" value="512" />
           </label>
         </div>
         <div class="check-row">
@@ -555,33 +614,51 @@
 
     <div class="card">
       <h2>
-        <span>4. Persistent Moonlander Key Slots (10 Slots — Survives Unplug &amp; Reboot)</span>
-        <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..9, 0 on keyboard (up to 252 notes/slot)</span>
+        <span>4. Moonlander Key Slots (10 Persistent Slots — Survives Reboot)</span>
+        <div class="btn-row">
+          <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--muted); font-weight:500;">
+            Flash Label
+            <input type="text" id="txtSlotTag" value="custom" maxlength="7" style="width:92px; font-family:var(--mono); padding:4px 7px;" title="Up to 7 ASCII characters saved in keyboard Flash" />
+          </label>
+          <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..9, 0 (Stop: top-right Bspc)</span>
+        </div>
       </h2>
       <div class="muted">
-        Save up to <strong>10 cropped songs</strong> directly into the Moonlander's internal STM32 Flash across the top number row on Layer 1 (<code>MO(1) + 1..9, 0</code>). Saved keys glow <strong style="color:var(--accent-2);">EVA green</strong> when holding <code>MO(1)</code>; empty keys glow purple. Press the same key again (or <code>PLAY_EVANGELION</code>) to stop.
+        Layout matches the top number row on Layer 1 (left hand <code>1–5</code>, right hand <code>6–0</code>). Drag any slot onto another (or click <strong>Swap</strong>) to reorder them. Hold <code>MO(1)</code> + press a saved green key to play, or press <code>MO(1) + top-right Bspc</code> anytime to stop.
+      </div>
+      <div id="swapBanner" class="swap-hint">
+        <span id="swapBannerText">Select a destination slot to swap.</span>
+        <button id="btnCancelSwap" class="sm" type="button">Cancel Swap</button>
       </div>
       <div id="slotsGrid" class="slots-grid"></div>
     </div>
 
-    <div class="card">
-      <h2>
-        <span>5. QMK <code>SONG(...)</code> C Code Exporter (Cropped Selection, for <code>WAZaM/keymap.c</code>)</span>
-        <div class="btn-row">
+    <details class="card">
+      <summary>
+        <span>5. Advanced: QMK <code>SONG(...)</code> C Code Exporter (for <code>WAZaM/keymap.c</code>)</span>
+        <span class="badge">Click to expand</span>
+      </summary>
+      <div class="btn-row" style="margin-bottom:10px;">
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--muted);">
+          C Array Name
           <input type="text" id="txtSongName" value="custom_midi_song" style="width:170px;" placeholder="Song tag / C identifier" />
-          <button id="btnCopyC" disabled>Copy C Code</button>
-          <button id="btnDownloadH" disabled>Download .h</button>
-        </div>
-      </h2>
+        </label>
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--muted);">
+          Max Entries (RAM / C)
+          <input type="number" id="numMaxNotes" min="16" max="512" step="16" value="512" style="width:76px;" />
+        </label>
+        <button id="btnCopyC" disabled>Copy C Code</button>
+        <button id="btnDownloadH" disabled>Download .h</button>
+      </div>
       <textarea id="cOutput" readonly spellcheck="false">// Load a .mid or .mp3/.wav file (or click "Load Evangelion Intro Demo") to generate QMK SONG(...) C code.</textarea>
-    </div>
+    </details>
   </div>
 
 <script>
 (() => {
   "use strict";
 
-  // --- Constants: ZSA Moonlander Raw HID + Jukebox v3 wire protocol ---
+  // --- Constants: ZSA Moonlander Raw HID + Jukebox v4 wire protocol ---
   const ZSA_VID = 0x3297;
   const RAW_USAGE_PAGE = 0xFF60;
   const RAW_USAGE_ID = 0x61;
@@ -599,6 +676,7 @@
   const CMD_SLOT_PLAY  = 0x08;
   const CMD_SLOT_CLEAR = 0x09;
   const CMD_SLOT_INFO  = 0x0A;
+  const CMD_SLOT_SWAP  = 0x0B;
 
   const MAX_SLOTS_UI = 10;
   const SLOT_MAX_NOTES_DEFAULT = 252;
@@ -1381,12 +1459,15 @@
   let fullTimeline = { events: [], totalMs: 0, effectiveOctaveShift: 0, baseBpm: 120 };
   let croppedTimeline = { events: [], durationMs: 0 };
   let currentQmk = { bpm: 120, notes: [], truncated: false };
+  let slotQmk = { bpm: 120, notes: [], truncated: false };
   let totalCroppedQmkEntries = 0;
 
   let cropStartMs = 0;
   let cropEndMs = 0;
   let lastPlayheadFullMs = 0;
   let dragMode = null; // "start" | "end" | null
+  let swapSourceSlot = null;
+  let dragSourceSlot = null;
 
   // Audio -> MIDI state
   let loadedAudioBuffer = null;
@@ -1481,7 +1562,11 @@
   const btnStop = el("btnStop");
   const btnDownloadCroppedMid = el("btnDownloadCroppedMid");
   const rngVolume = el("rngVolume");
+  const txtSlotTag = el("txtSlotTag");
   const flashInfoBadge = el("flashInfoBadge");
+  const swapBanner = el("swapBanner");
+  const swapBannerText = el("swapBannerText");
+  const btnCancelSwap = el("btnCancelSwap");
   const slotsGrid = el("slotsGrid");
   const txtSongName = el("txtSongName");
   const btnCopyC = el("btnCopyC");
@@ -1503,52 +1588,91 @@
     }
   }
 
-  // --- Persistent Slots UI (supports 4 or 10 slots depending on firmware version) ---
+  // --- Persistent Slots UI (supports 4 or 10 slots, click-to-swap & drag-to-swap) ---
   function renderSlotsGrid() {
     slotsGrid.innerHTML = "";
     const hasHid = Boolean(hidDevice && hidDevice.opened);
     const supportsSlots = firmwareProtocolVer >= 2;
-    const hasNotes = currentQmk.notes.length > 0;
+    const supportsSwap = firmwareProtocolVer >= 4;
+    const hasSlotNotes = slotQmk.notes.length > 0;
     const countToRender = supportsSlots ? activeSlotCount : MAX_SLOTS_UI;
+
+    if (swapSourceSlot !== null && (!hasHid || !supportsSwap || swapSourceSlot >= countToRender)) {
+      swapSourceSlot = null;
+    }
+
+    if (swapSourceSlot !== null) {
+      const srcName = slotsState[swapSourceSlot]?.valid
+        ? `"${slotsState[swapSourceSlot].title || `slot_${swapSourceSlot + 1}`}"`
+        : "empty";
+      swapBannerText.textContent = `Swapping Slot ${swapSourceSlot + 1} (${srcName}) — click "Swap Here" on any other slot.`;
+      swapBanner.style.display = "flex";
+    } else {
+      swapBanner.style.display = "none";
+    }
 
     for (let i = 0; i < countToRender; i++) {
       const s = slotsState[i];
       const keyLbl = slotKeyLabel(i);
       const card = document.createElement("div");
-      card.className = "slot-card" + (s.valid ? " populated" : "");
+      const isSwapSrc = swapSourceSlot === i;
+      card.className = "slot-card" + (s.valid ? " populated" : "") + (isSwapSrc ? " swap-source" : "");
+      card.dataset.slot = String(i);
+      if (hasHid && supportsSwap && s.valid) {
+        card.setAttribute("draggable", "true");
+      }
+
       const metaText = s.valid
         ? `<strong>${(s.title || `slot_${i + 1}`).replace(/</g, "&lt;")}</strong> &bull; ${s.noteCount} notes @ ${s.bpm} BPM${s.loop ? " (Loop)" : ""}`
         : `<span class="muted">Empty slot</span>`;
 
+      let actionsHtml = "";
+      if (swapSourceSlot !== null) {
+        if (isSwapSrc) {
+          actionsHtml = `<button class="sm" data-action="cancel-swap" data-slot="${i}">Cancel</button>`;
+        } else {
+          actionsHtml = `<button class="sm amber" data-action="swap-target" data-slot="${i}">Swap Here</button>`;
+        }
+      } else {
+        actionsHtml = `
+          <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasSlotNotes) ? "disabled" : ""}>
+            ${s.valid ? "Overwrite" : "Save"}
+          </button>
+          <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Play</button>
+          <button class="sm" data-action="swap-start" data-slot="${i}" ${!(hasHid && supportsSwap) ? "disabled" : ""} title="${supportsSwap ? "Swap this slot with another slot" : "Flash v4 firmware to enable slot swapping"}">Swap</button>
+          <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Clear</button>
+        `;
+      }
+
       card.innerHTML = `
         <div class="slot-head">
           <span>Slot ${i + 1}</span>
-          <span class="keycap">MO(1) + ${keyLbl}</span>
+          <span class="keycap">MO(1)+${keyLbl}</span>
         </div>
-        <div style="font-size:0.81rem; min-height:20px;">${metaText}</div>
-        <div class="btn-row" style="margin-top:auto;">
-          <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasNotes) ? "disabled" : ""}>
-            ${s.valid ? "Overwrite" : "Save Crop"}
-          </button>
-          <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Play</button>
-          <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Clear</button>
-        </div>
+        <div style="font-size:0.79rem; min-height:20px; word-break:break-word;">${metaText}</div>
+        <div class="slot-actions">${actionsHtml}</div>
       `;
       slotsGrid.appendChild(card);
     }
 
     if (hasHid && firmwareProtocolVer === 1) {
-      flashInfoBadge.textContent = "Firmware v1 detected — flash updated firmware to enable persistent MO(1) + 1..0 slots";
+      flashInfoBadge.textContent = "Firmware v1 — flash updated firmware for persistent MO(1) + 1..0 slots";
       flashInfoBadge.className = "badge warn";
     } else if (hasHid && firmwareProtocolVer >= 2) {
       const used = slotsState.slice(0, activeSlotCount).filter((s) => s.valid).length;
-      flashInfoBadge.textContent = `${used}/${activeSlotCount} Flash slots saved (max ${slotMaxNotes} notes/slot)`;
+      const swapHint = supportsSwap ? "" : " · flash v4 for swap";
+      flashInfoBadge.textContent = `${used}/${activeSlotCount} saved (${slotMaxNotes} notes max${swapHint})`;
       flashInfoBadge.className = "badge ok";
     } else {
-      flashInfoBadge.textContent = "Hold MO(1) + press 1..9, 0 on keyboard (up to 252 notes/slot)";
+      flashInfoBadge.textContent = "Hold MO(1) + press 1..9, 0 (Stop: top-right Bspc)";
       flashInfoBadge.className = "badge";
     }
   }
+
+  btnCancelSwap.addEventListener("click", () => {
+    swapSourceSlot = null;
+    renderSlotsGrid();
+  });
 
   slotsGrid.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-action]");
@@ -1558,6 +1682,63 @@
     if (action === "save") await saveCurrentSongToSlot(slotIdx);
     else if (action === "play") await playSavedSlot(slotIdx);
     else if (action === "clear") await clearSavedSlot(slotIdx);
+    else if (action === "swap-start") {
+      swapSourceSlot = slotIdx;
+      renderSlotsGrid();
+    } else if (action === "cancel-swap") {
+      swapSourceSlot = null;
+      renderSlotsGrid();
+    } else if (action === "swap-target") {
+      const src = swapSourceSlot;
+      swapSourceSlot = null;
+      renderSlotsGrid();
+      if (src !== null && src !== slotIdx) {
+        await swapSlots(src, slotIdx);
+      }
+    }
+  });
+
+  slotsGrid.addEventListener("dragstart", (e) => {
+    const card = e.target.closest(".slot-card[data-slot]");
+    if (!card || firmwareProtocolVer < 4) return;
+    dragSourceSlot = parseInt(card.dataset.slot, 10);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", String(dragSourceSlot));
+  });
+
+  slotsGrid.addEventListener("dragover", (e) => {
+    if (dragSourceSlot === null) return;
+    const card = e.target.closest(".slot-card[data-slot]");
+    if (!card) return;
+    const targetIdx = parseInt(card.dataset.slot, 10);
+    if (targetIdx !== dragSourceSlot) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      card.classList.add("drag-target");
+    }
+  });
+
+  slotsGrid.addEventListener("dragleave", (e) => {
+    const card = e.target.closest(".slot-card[data-slot]");
+    if (card) card.classList.remove("drag-target");
+  });
+
+  slotsGrid.addEventListener("drop", async (e) => {
+    const card = e.target.closest(".slot-card[data-slot]");
+    if (card) card.classList.remove("drag-target");
+    if (dragSourceSlot === null || !card) return;
+    e.preventDefault();
+    const targetIdx = parseInt(card.dataset.slot, 10);
+    const src = dragSourceSlot;
+    dragSourceSlot = null;
+    if (src !== targetIdx) {
+      await swapSlots(src, targetIdx);
+    }
+  });
+
+  slotsGrid.addEventListener("dragend", () => {
+    dragSourceSlot = null;
+    slotsGrid.querySelectorAll(".drag-target").forEach((c) => c.classList.remove("drag-target"));
   });
 
   // --- WebHID Transport ---
@@ -1658,6 +1839,14 @@
         } else {
           modeReadout.textContent = `Flash write failed for Slot ${sIdx + 1}.`;
         }
+        refreshAllSlotsInfo();
+      } else if (data[2] === 0x8B && data.length >= 8) {
+        const ok = data[3] === 0;
+        const slotA = data[4];
+        const slotB = data[5];
+        modeReadout.textContent = ok
+          ? `Swapped Slot ${slotA + 1} (MO(1)+${slotKeyLabel(slotA)}) \u2194 Slot ${slotB + 1} (MO(1)+${slotKeyLabel(slotB)}).`
+          : `Failed to swap Slot ${slotA + 1} and Slot ${slotB + 1}.`;
         refreshAllSlotsInfo();
       }
     };
@@ -1872,9 +2061,9 @@
   }
 
   async function saveCurrentSongToSlot(slotIdx) {
-    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || !currentQmk.notes.length) return;
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || !slotQmk.notes.length) return;
     await stopPlayback(true);
-    const notes = currentQmk.notes.slice(0, slotMaxNotes);
+    const notes = slotQmk.notes.slice(0, slotMaxNotes);
     while (notes.length > 0 && notes[notes.length - 1].isRest) notes.pop();
     if (!notes.length) return;
 
@@ -1884,14 +2073,23 @@
     if (!ok) { modeReadout.textContent = "USB upload interrupted before Flash save."; return; }
 
     await new Promise((r) => setTimeout(r, 15));
-    const cleanTag = (txtSongName.value || `slot_${slotIdx + 1}`).replace(/[^\x20-\x7E]/g, "").slice(0, 7);
+    const rawTag = (txtSlotTag.value || txtSongName.value || `slot_${slotIdx + 1}`).trim();
+    const cleanTag = rawTag.replace(/[^\x20-\x7E]/g, "").slice(0, 7) || `slot_${slotIdx + 1}`;
     const titleBytes = Array.from({ length: 8 }, (_, k) => (k < cleanTag.length ? cleanTag.charCodeAt(k) : 0));
     await sendHidPacket(CMD_SLOT_SAVE, [
       slotIdx & 0xFF,
-      currentQmk.bpm & 0xFF,
+      slotQmk.bpm & 0xFF,
       chkLoop.checked ? 1 : 0,
       ...titleBytes
     ]);
+  }
+
+  async function swapSlots(slotA, slotB) {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 4) return;
+    if (slotA === slotB || slotA < 0 || slotB < 0 || slotA >= activeSlotCount || slotB >= activeSlotCount) return;
+    await stopPlayback(false);
+    modeReadout.textContent = `Swapping Slot ${slotA + 1} \u2194 Slot ${slotB + 1} in Flash...`;
+    await sendHidPacket(CMD_SLOT_SWAP, [slotA & 0xFF, slotB & 0xFF]);
   }
 
   async function playSavedSlot(slotIdx) {
@@ -2071,6 +2269,7 @@
     croppedTimeline = cropTimelineEvents(fullTimeline.events, cropStartMs, cropEndMs);
     totalCroppedQmkEntries = countQmkEntries(croppedTimeline.events, fullTimeline.baseBpm);
     currentQmk = timelineToQmkNotes(croppedTimeline.events, fullTimeline.baseBpm, maxNotes);
+    slotQmk = timelineToQmkNotes(croppedTimeline.events, fullTimeline.baseBpm, slotMaxNotes);
 
     const pitchedCount = croppedTimeline.events.filter((e) => !e.isRest).length;
     const fullPitched = fullTimeline.events.filter((e) => !e.isRest).length;
@@ -2212,6 +2411,7 @@
       .replace(/[^a-z0-9]+/g, "_")
       .replace(/^_+|_+$/g, "") || "custom_song";
     txtSongName.value = cleanIdent;
+    txtSlotTag.value = cleanIdent.slice(0, 7);
 
     if (!keepAudioPanel) {
       fileSummary.textContent =
@@ -2513,6 +2713,16 @@
     a.download = `${ident}.h`;
     a.click();
     URL.revokeObjectURL(url);
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName || "")) {
+      if (currentQmk.notes.length > 0) {
+        e.preventDefault();
+        if (playbackState.active) stopPlayback(true);
+        else startRealtimePlayback("pc", 0);
+      }
+    }
   });
 
   window.addEventListener("beforeunload", () => {

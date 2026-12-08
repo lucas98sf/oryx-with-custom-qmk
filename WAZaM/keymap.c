@@ -10,7 +10,7 @@
 
 enum custom_keycodes {
   RGB_SLD = ZSA_SAFE_RANGE,
-  PLAY_EVANGELION,
+  STOP_SONG,
   PLAY_SLOT_1,
   PLAY_SLOT_2,
   PLAY_SLOT_3,
@@ -23,30 +23,10 @@ enum custom_keycodes {
   PLAY_SLOT_10,
 };
 
-// Opening melody of "A Cruel Angel's Thesis" in C minor (original key).
-// Durations use 1/64-beat units (64 = quarter note at 76 BPM);
-// 4-unit rests separate repeated pitches so consecutive notes articulate clearly.
-float evangelion_theme[][2] = SONG(
-  // Bar 1: "Zan-ko-ku na ten-" (C5, Eb5, F5, Eb5, F5)
-  M__NOTE(_C5, 64), M__NOTE(_EF5, 64),
-  M__NOTE(_F5, 48), M__NOTE(_EF5, 48), M__NOTE(_F5, 28), M__NOTE(_REST, 4),
-  // Bar 2: "shi no you ni" (F5, F5, Bb5, Ab5, G5, F5, G5)
-  M__NOTE(_F5, 28), M__NOTE(_REST, 4), M__NOTE(_F5, 32), M__NOTE(_BF5, 32), M__NOTE(_AF5, 32),
-  M__NOTE(_G5, 16), M__NOTE(_F5, 32), M__NOTE(_G5, 64), M__NOTE(_REST, 16),
-  // Bar 3: "Shou-nen yo shin-wa" (G5, Bb5, C6, F5, Eb5)
-  M__NOTE(_G5, 64), M__NOTE(_BF5, 64), M__NOTE(_C6, 48),
-  M__NOTE(_F5, 48), M__NOTE(_EF5, 32),
-  // Bar 4+: "ni na-re" (Bb5, Bb5, G5, Bb5, Bb5, C6)
-  M__NOTE(_BF5, 28), M__NOTE(_REST, 4), M__NOTE(_BF5, 32), M__NOTE(_G5, 32), M__NOTE(_BF5, 28), M__NOTE(_REST, 4),
-  M__NOTE(_BF5, 48), M__NOTE(_C6, 160)
-);
-
-static bool evangelion_tempo_active = false;
-
 // USB Raw HID Jukebox protocol + STM32F303 persistent song slots (coexists with ZSA Oryx / Keymapp).
 #define JUKEBOX_HID_MAGIC_0    0xAE
 #define JUKEBOX_HID_MAGIC_1    0x56
-#define JUKEBOX_PROTOCOL_VER   3
+#define JUKEBOX_PROTOCOL_VER   4
 #define JUKEBOX_MAX_NOTES      512
 #define JUKEBOX_RAW_EPSIZE     32
 #define JUKEBOX_SLOT_COUNT     10
@@ -77,6 +57,7 @@ enum jukebox_hid_cmd {
   JUKEBOX_CMD_SLOT_PLAY  = 0x08,
   JUKEBOX_CMD_SLOT_CLEAR = 0x09,
   JUKEBOX_CMD_SLOT_INFO  = 0x0A,
+  JUKEBOX_CMD_SLOT_SWAP  = 0x0B,
 };
 
 typedef struct {
@@ -95,7 +76,10 @@ typedef struct {
 
 _Static_assert(sizeof(jukebox_flash_slot_t) == 1024, "jukebox_flash_slot_t must be 1024 bytes");
 
-static float jukebox_buf[JUKEBOX_MAX_NOTES][2];
+static union {
+  float                notes[JUKEBOX_MAX_NOTES][2];
+  jukebox_flash_slot_t swap_slots[2];
+} jukebox_ram;
 static union {
   uint16_t             halfwords[JUKEBOX_FLASH_PAGE_SZ / 2];
   jukebox_flash_slot_t slots[2];
@@ -107,6 +91,7 @@ static volatile uint16_t jukebox_pending_dur_ms   = 0;
 static volatile uint8_t  jukebox_pending_tempo    = 120;
 static volatile bool     jukebox_pending_loop     = false;
 static volatile uint8_t  jukebox_pending_slot     = 0;
+static volatile uint8_t  jukebox_pending_slot_b   = 0;
 static uint8_t           jukebox_pending_title[8] = {0};
 
 static bool     jukebox_tempo_active = false;
@@ -152,13 +137,21 @@ static uint16_t jukebox_slot_mask(void) {
 
 static void jukebox_stop_playback(void) {
   audio_stop_all();
-  if (evangelion_tempo_active || jukebox_tempo_active) {
+  if (jukebox_tempo_active) {
     audio_set_tempo(120);
   }
-  evangelion_tempo_active = false;
-  jukebox_tempo_active    = false;
-  jukebox_tone_active     = false;
-  jukebox_active_slot     = -1;
+  jukebox_tempo_active = false;
+  jukebox_tone_active  = false;
+  jukebox_active_slot  = -1;
+}
+
+static void jukebox_format_empty_slot(jukebox_flash_slot_t *s) {
+  memset(s, 0xFF, sizeof(jukebox_flash_slot_t));
+  s->magic      = JUKEBOX_EMPTY_MAGIC;
+  s->note_count = 0;
+  s->tempo_bpm  = 120;
+  s->loop       = 0;
+  memset(s->title, 0, sizeof(s->title));
 }
 
 static bool jukebox_page_is_safe(uint32_t page_addr) {
@@ -178,61 +171,7 @@ static bool jukebox_page_is_safe(uint32_t page_addr) {
   return true;
 }
 
-static bool jukebox_write_slot_flash(uint8_t slot_idx, bool clear_only, uint8_t tempo_bpm, bool loop, const uint8_t title[8]) {
-  if (slot_idx >= JUKEBOX_SLOT_COUNT) {
-    return false;
-  }
-  uint32_t page_idx    = (uint32_t)(slot_idx / 2U);
-  uint32_t in_page_idx = (uint32_t)(slot_idx % 2U);
-  uint32_t page_addr   = jukebox_storage_base() + (page_idx * JUKEBOX_FLASH_PAGE_SZ);
-
-  if (!jukebox_page_is_safe(page_addr)) {
-    return false;
-  }
-
-  memcpy(&jukebox_page_scratch, (const void *)(uintptr_t)page_addr, JUKEBOX_FLASH_PAGE_SZ);
-  jukebox_flash_slot_t *slots = jukebox_page_scratch.slots;
-
-  // Ensure sibling slot has valid empty marker if page was previously unformatted
-  jukebox_flash_slot_t *sibling = &slots[1U - in_page_idx];
-  if (sibling->magic != JUKEBOX_SLOT_MAGIC && sibling->magic != JUKEBOX_EMPTY_MAGIC) {
-    memset(sibling, 0xFF, sizeof(jukebox_flash_slot_t));
-    sibling->magic      = JUKEBOX_EMPTY_MAGIC;
-    sibling->note_count = 0;
-    sibling->tempo_bpm  = 120;
-    sibling->loop       = 0;
-    memset(sibling->title, 0, sizeof(sibling->title));
-  }
-
-  jukebox_flash_slot_t *dst = &slots[in_page_idx];
-  memset(dst, 0xFF, sizeof(jukebox_flash_slot_t));
-  if (clear_only || jukebox_buf_len == 0) {
-    dst->magic      = JUKEBOX_EMPTY_MAGIC;
-    dst->note_count = 0;
-    dst->tempo_bpm  = 120;
-    dst->loop       = 0;
-    memset(dst->title, 0, sizeof(dst->title));
-  } else {
-    uint16_t count = jukebox_buf_len;
-    if (count > JUKEBOX_SLOT_MAX_NOTES) {
-      count = JUKEBOX_SLOT_MAX_NOTES;
-    }
-    dst->magic      = JUKEBOX_SLOT_MAGIC;
-    dst->note_count = count;
-    dst->tempo_bpm  = (tempo_bpm < 20) ? 120 : tempo_bpm;
-    dst->loop       = loop ? 1 : 0;
-    memcpy(dst->title, title, 8);
-    dst->title[7] = 0;
-    for (uint16_t i = 0; i < count; i++) {
-      float f = jukebox_buf[i][0] * 10.0f + 0.5f;
-      float d = jukebox_buf[i][1] + 0.5f;
-      dst->notes[i].freq_x10  = (f <= 0.0f) ? 0 : ((f > 65535.0f) ? 65535 : (uint16_t)f);
-      dst->notes[i].dur_units = (d < 1.0f) ? 1 : ((d > 65535.0f) ? 65535 : (uint16_t)d);
-    }
-  }
-
-  jukebox_stop_playback();
-
+static bool jukebox_flash_program_page(uint32_t page_addr) {
   chSysLock();
   while ((FLASH->SR & JB_FLASH_SR_BSY_BIT) != 0U) {}
   if ((FLASH->CR & JB_FLASH_CR_LOCK_BIT) != 0U) {
@@ -241,14 +180,12 @@ static bool jukebox_write_slot_flash(uint8_t slot_idx, bool clear_only, uint8_t 
   }
   FLASH->SR = JB_FLASH_SR_CLEAR_MASK;
 
-  // Erase 2 KB page
   FLASH->CR |= JB_FLASH_CR_PER_BIT;
   FLASH->AR  = page_addr;
   FLASH->CR |= JB_FLASH_CR_STRT_BIT;
   while ((FLASH->SR & JB_FLASH_SR_BSY_BIT) != 0U) {}
   FLASH->CR &= ~JB_FLASH_CR_PER_BIT;
 
-  // Program 16-bit halfwords
   volatile uint16_t *flash_hw = (volatile uint16_t *)(uintptr_t)page_addr;
   for (uint32_t i = 0; i < (JUKEBOX_FLASH_PAGE_SZ / 2UL); i++) {
     uint16_t val = jukebox_page_scratch.halfwords[i];
@@ -267,6 +204,114 @@ static bool jukebox_write_slot_flash(uint8_t slot_idx, bool clear_only, uint8_t 
   return memcmp((const void *)(uintptr_t)page_addr, &jukebox_page_scratch, JUKEBOX_FLASH_PAGE_SZ) == 0;
 }
 
+static bool jukebox_write_slot_flash(uint8_t slot_idx, bool clear_only, uint8_t tempo_bpm, bool loop, const uint8_t title[8]) {
+  if (slot_idx >= JUKEBOX_SLOT_COUNT) {
+    return false;
+  }
+  uint32_t page_idx    = (uint32_t)(slot_idx / 2U);
+  uint32_t in_page_idx = (uint32_t)(slot_idx % 2U);
+  uint32_t page_addr   = jukebox_storage_base() + (page_idx * JUKEBOX_FLASH_PAGE_SZ);
+
+  if (!jukebox_page_is_safe(page_addr)) {
+    return false;
+  }
+
+  memcpy(&jukebox_page_scratch, (const void *)(uintptr_t)page_addr, JUKEBOX_FLASH_PAGE_SZ);
+  jukebox_flash_slot_t *slots = jukebox_page_scratch.slots;
+
+  jukebox_flash_slot_t *sibling = &slots[1U - in_page_idx];
+  if (sibling->magic != JUKEBOX_SLOT_MAGIC && sibling->magic != JUKEBOX_EMPTY_MAGIC) {
+    jukebox_format_empty_slot(sibling);
+  }
+
+  jukebox_flash_slot_t *dst = &slots[in_page_idx];
+  if (clear_only || jukebox_buf_len == 0) {
+    jukebox_format_empty_slot(dst);
+  } else {
+    uint16_t count = jukebox_buf_len;
+    if (count > JUKEBOX_SLOT_MAX_NOTES) {
+      count = JUKEBOX_SLOT_MAX_NOTES;
+    }
+    memset(dst, 0xFF, sizeof(jukebox_flash_slot_t));
+    dst->magic      = JUKEBOX_SLOT_MAGIC;
+    dst->note_count = count;
+    dst->tempo_bpm  = (tempo_bpm < 20) ? 120 : tempo_bpm;
+    dst->loop       = loop ? 1 : 0;
+    memcpy(dst->title, title, 8);
+    dst->title[7] = 0;
+    for (uint16_t i = 0; i < count; i++) {
+      float f = jukebox_ram.notes[i][0] * 10.0f + 0.5f;
+      float d = jukebox_ram.notes[i][1] + 0.5f;
+      dst->notes[i].freq_x10  = (f <= 0.0f) ? 0 : ((f > 65535.0f) ? 65535 : (uint16_t)f);
+      dst->notes[i].dur_units = (d < 1.0f) ? 1 : ((d > 65535.0f) ? 65535 : (uint16_t)d);
+    }
+  }
+
+  jukebox_stop_playback();
+  return jukebox_flash_program_page(page_addr);
+}
+
+static bool jukebox_swap_slots_flash(uint8_t slot_a, uint8_t slot_b) {
+  if (slot_a >= JUKEBOX_SLOT_COUNT || slot_b >= JUKEBOX_SLOT_COUNT || slot_a == slot_b) {
+    return false;
+  }
+  uint32_t page_a      = (uint32_t)(slot_a / 2U);
+  uint32_t page_b      = (uint32_t)(slot_b / 2U);
+  uint32_t in_page_a   = (uint32_t)(slot_a % 2U);
+  uint32_t in_page_b   = (uint32_t)(slot_b % 2U);
+  uint32_t page_a_addr = jukebox_storage_base() + (page_a * JUKEBOX_FLASH_PAGE_SZ);
+  uint32_t page_b_addr = jukebox_storage_base() + (page_b * JUKEBOX_FLASH_PAGE_SZ);
+
+  if (!jukebox_page_is_safe(page_a_addr) || !jukebox_page_is_safe(page_b_addr)) {
+    return false;
+  }
+
+  jukebox_stop_playback();
+  jukebox_buf_len = 0;
+
+  if (page_a == page_b) {
+    memcpy(&jukebox_page_scratch, (const void *)(uintptr_t)page_a_addr, JUKEBOX_FLASH_PAGE_SZ);
+    jukebox_flash_slot_t tmp      = jukebox_page_scratch.slots[0];
+    jukebox_page_scratch.slots[0] = jukebox_page_scratch.slots[1];
+    jukebox_page_scratch.slots[1] = tmp;
+    for (uint8_t k = 0; k < 2; k++) {
+      if (jukebox_page_scratch.slots[k].magic != JUKEBOX_SLOT_MAGIC &&
+          jukebox_page_scratch.slots[k].magic != JUKEBOX_EMPTY_MAGIC) {
+        jukebox_format_empty_slot(&jukebox_page_scratch.slots[k]);
+      }
+    }
+    return jukebox_flash_program_page(page_a_addr);
+  }
+
+  // Different pages: stage copies in jukebox_ram.swap_slots (playback is stopped).
+  memcpy(&jukebox_ram.swap_slots[0], jukebox_get_slot(slot_a), sizeof(jukebox_flash_slot_t));
+  memcpy(&jukebox_ram.swap_slots[1], jukebox_get_slot(slot_b), sizeof(jukebox_flash_slot_t));
+  if (jukebox_ram.swap_slots[0].magic != JUKEBOX_SLOT_MAGIC) {
+    jukebox_format_empty_slot(&jukebox_ram.swap_slots[0]);
+  }
+  if (jukebox_ram.swap_slots[1].magic != JUKEBOX_SLOT_MAGIC) {
+    jukebox_format_empty_slot(&jukebox_ram.swap_slots[1]);
+  }
+
+  memcpy(&jukebox_page_scratch, (const void *)(uintptr_t)page_a_addr, JUKEBOX_FLASH_PAGE_SZ);
+  jukebox_page_scratch.slots[in_page_a] = jukebox_ram.swap_slots[1];
+  if (jukebox_page_scratch.slots[1U - in_page_a].magic != JUKEBOX_SLOT_MAGIC &&
+      jukebox_page_scratch.slots[1U - in_page_a].magic != JUKEBOX_EMPTY_MAGIC) {
+    jukebox_format_empty_slot(&jukebox_page_scratch.slots[1U - in_page_a]);
+  }
+  if (!jukebox_flash_program_page(page_a_addr)) {
+    return false;
+  }
+
+  memcpy(&jukebox_page_scratch, (const void *)(uintptr_t)page_b_addr, JUKEBOX_FLASH_PAGE_SZ);
+  jukebox_page_scratch.slots[in_page_b] = jukebox_ram.swap_slots[0];
+  if (jukebox_page_scratch.slots[1U - in_page_b].magic != JUKEBOX_SLOT_MAGIC &&
+      jukebox_page_scratch.slots[1U - in_page_b].magic != JUKEBOX_EMPTY_MAGIC) {
+    jukebox_format_empty_slot(&jukebox_page_scratch.slots[1U - in_page_b]);
+  }
+  return jukebox_flash_program_page(page_b_addr);
+}
+
 static void jukebox_play_slot(uint8_t slot_idx) {
   jukebox_stop_playback();
   if (!jukebox_slot_is_valid(slot_idx)) {
@@ -280,14 +325,14 @@ static void jukebox_play_slot(uint8_t slot_idx) {
   const jukebox_flash_slot_t *s = jukebox_get_slot(slot_idx);
   uint16_t count                = s->note_count;
   for (uint16_t i = 0; i < count; i++) {
-    jukebox_buf[i][0] = (float)s->notes[i].freq_x10 / 10.0f;
-    jukebox_buf[i][1] = (float)s->notes[i].dur_units;
+    jukebox_ram.notes[i][0] = (float)s->notes[i].freq_x10 / 10.0f;
+    jukebox_ram.notes[i][1] = (float)s->notes[i].dur_units;
   }
   jukebox_buf_len      = count;
   audio_set_tempo(s->tempo_bpm < 20 ? 120 : s->tempo_bpm);
   jukebox_tempo_active = true;
   jukebox_active_slot  = (int8_t)slot_idx;
-  audio_play_melody(&jukebox_buf, count, s->loop != 0);
+  audio_play_melody(&jukebox_ram.notes, count, s->loop != 0);
 }
 
 extern void __real_raw_hid_receive(uint8_t *data, uint8_t length);
@@ -368,10 +413,10 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
         if ((uint16_t)(offset + 3) >= (uint16_t)length || idx >= JUKEBOX_MAX_NOTES) {
           break;
         }
-        uint16_t freq_x10   = (uint16_t)data[offset] | ((uint16_t)data[offset + 1] << 8);
-        uint16_t dur        = (uint16_t)data[offset + 2] | ((uint16_t)data[offset + 3] << 8);
-        jukebox_buf[idx][0] = (float)freq_x10 / 10.0f;
-        jukebox_buf[idx][1] = (float)dur;
+        uint16_t freq_x10     = (uint16_t)data[offset] | ((uint16_t)data[offset + 1] << 8);
+        uint16_t dur          = (uint16_t)data[offset + 2] | ((uint16_t)data[offset + 3] << 8);
+        jukebox_ram.notes[idx][0] = (float)freq_x10 / 10.0f;
+        jukebox_ram.notes[idx][1] = (float)dur;
         idx++;
       }
       jukebox_buf_len = idx;
@@ -410,6 +455,13 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
         jukebox_pending_cmd  = JUKEBOX_CMD_SLOT_CLEAR;
       }
       break;
+    case JUKEBOX_CMD_SLOT_SWAP:
+      if (length >= 5 && data[3] < JUKEBOX_SLOT_COUNT && data[4] < JUKEBOX_SLOT_COUNT) {
+        jukebox_pending_slot   = data[3];
+        jukebox_pending_slot_b = data[4];
+        jukebox_pending_cmd    = JUKEBOX_CMD_SLOT_SWAP;
+      }
+      break;
     default:
       break;
   }
@@ -427,9 +479,8 @@ void housekeeping_task_user(void) {
         uint16_t freq_x10 = jukebox_pending_freq_x10;
         uint16_t dur_ms   = jukebox_pending_dur_ms;
         audio_stop_all();
-        evangelion_tempo_active = false;
-        jukebox_tempo_active    = false;
-        jukebox_active_slot     = -1;
+        jukebox_tempo_active = false;
+        jukebox_active_slot  = -1;
         if (freq_x10 > 0 && dur_ms > 0) {
           audio_play_tone((float)freq_x10 / 10.0f);
           jukebox_tone_active = true;
@@ -446,16 +497,16 @@ void housekeeping_task_user(void) {
         if (play_len > 0) {
           audio_set_tempo(jukebox_pending_tempo);
           jukebox_tempo_active = true;
-          audio_play_melody(&jukebox_buf, play_len, jukebox_pending_loop);
+          audio_play_melody(&jukebox_ram.notes, play_len, jukebox_pending_loop);
         }
         break;
       }
       case JUKEBOX_CMD_SLOT_SAVE:
       case JUKEBOX_CMD_SLOT_CLEAR: {
-        uint8_t slot_idx = jukebox_pending_slot;
-        bool    is_clear = (cmd == JUKEBOX_CMD_SLOT_CLEAR);
-        bool    ok       = jukebox_write_slot_flash(slot_idx, is_clear, jukebox_pending_tempo, jukebox_pending_loop, jukebox_pending_title);
-        uint8_t resp[JUKEBOX_RAW_EPSIZE] = {0};
+        uint8_t  slot_idx  = jukebox_pending_slot;
+        bool     is_clear  = (cmd == JUKEBOX_CMD_SLOT_CLEAR);
+        bool     ok        = jukebox_write_slot_flash(slot_idx, is_clear, jukebox_pending_tempo, jukebox_pending_loop, jukebox_pending_title);
+        uint8_t  resp[JUKEBOX_RAW_EPSIZE] = {0};
         uint16_t saved_len = (!is_clear && ok && jukebox_slot_is_valid(slot_idx)) ? jukebox_get_slot(slot_idx)->note_count : 0;
         uint16_t mask      = jukebox_slot_mask();
         resp[0] = JUKEBOX_HID_MAGIC_0;
@@ -473,6 +524,23 @@ void housekeeping_task_user(void) {
       case JUKEBOX_CMD_SLOT_PLAY:
         jukebox_play_slot(jukebox_pending_slot);
         break;
+      case JUKEBOX_CMD_SLOT_SWAP: {
+        uint8_t  slot_a = jukebox_pending_slot;
+        uint8_t  slot_b = jukebox_pending_slot_b;
+        bool     ok     = jukebox_swap_slots_flash(slot_a, slot_b);
+        uint16_t mask   = jukebox_slot_mask();
+        uint8_t  resp[JUKEBOX_RAW_EPSIZE] = {0};
+        resp[0] = JUKEBOX_HID_MAGIC_0;
+        resp[1] = JUKEBOX_HID_MAGIC_1;
+        resp[2] = 0x8B;
+        resp[3] = ok ? 0 : 1;
+        resp[4] = slot_a;
+        resp[5] = slot_b;
+        resp[6] = (uint8_t)(mask & 0xFF);
+        resp[7] = (uint8_t)((mask >> 8) & 0xFF);
+        raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
+        break;
+      }
       default:
         break;
     }
@@ -496,7 +564,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     KC_SPACE,       KC_BSPC,        KC_DELETE,                      MO(1),          KC_BSPC,        KC_ENTER
   ),
   [1] = LAYOUT_moonlander(
-    KC_NO,          PLAY_SLOT_1,    PLAY_SLOT_2,    PLAY_SLOT_3,    PLAY_SLOT_4,    PLAY_SLOT_5,    KC_NO,                                          KC_NO,          PLAY_SLOT_6,    PLAY_SLOT_7,    PLAY_SLOT_8,    PLAY_SLOT_9,    PLAY_SLOT_10,   PLAY_EVANGELION,
+    KC_NO,          PLAY_SLOT_1,    PLAY_SLOT_2,    PLAY_SLOT_3,    PLAY_SLOT_4,    PLAY_SLOT_5,    KC_NO,                                          KC_NO,          PLAY_SLOT_6,    PLAY_SLOT_7,    PLAY_SLOT_8,    PLAY_SLOT_9,    PLAY_SLOT_10,   STOP_SONG,
     KC_NO,          KC_NO,          KC_MS_UP,       KC_NO,          KC_NO,          KC_NO,          KC_NO,                                          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          
     KC_NO,          KC_MS_LEFT,     KC_MS_DOWN,     KC_MS_RIGHT,    KC_NO,          KC_NO,          KC_NO,                                                                          KC_NO,          KC_NO,          KC_MS_WH_UP,    KC_NO,          KC_NO,          KC_NO,          KC_NO,          
     KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,                                          KC_MS_WH_LEFT,  KC_MS_WH_DOWN,  KC_MS_WH_RIGHT, KC_NO,          KC_NO,          KC_NO,          
@@ -556,10 +624,9 @@ void set_layer_color(int layer) {
 
 bool rgb_matrix_indicators_user(void) {
   if (!audio_is_playing_melody() && !jukebox_tone_active) {
-    if (evangelion_tempo_active || jukebox_tempo_active) {
+    if (jukebox_tempo_active) {
       audio_set_tempo(120);
-      evangelion_tempo_active = false;
-      jukebox_tempo_active    = false;
+      jukebox_tempo_active = false;
     }
     jukebox_active_slot = -1;
   }
@@ -608,6 +675,9 @@ bool rgb_matrix_indicators_user(void) {
           RGB rgb = hsv_to_rgb_with_value(hsv);
           rgb_matrix_set_color(slot_leds[s], rgb.r, rgb.g, rgb.b);
         }
+        // Highlight STOP_SONG (top-right Bspc key, LED index 36) in soft red
+        RGB stop_rgb = hsv_to_rgb_with_value((HSV){.h = 0, .s = 220, .v = 140});
+        rgb_matrix_set_color(36, stop_rgb.r, stop_rgb.g, stop_rgb.b);
         break;
       }
       case 2:
@@ -658,16 +728,9 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
         return false;
 
-    case PLAY_EVANGELION:
+    case STOP_SONG:
         if (record->event.pressed) {
-            if (audio_is_playing_melody() || jukebox_tone_active) {
-                jukebox_stop_playback();
-            } else {
-                audio_set_tempo(76);
-                evangelion_tempo_active = true;
-                jukebox_active_slot     = -1;
-                PLAY_SONG(evangelion_theme);
-            }
+            jukebox_stop_playback();
         }
         return false;
 

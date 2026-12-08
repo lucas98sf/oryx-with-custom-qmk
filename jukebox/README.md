@@ -1,6 +1,6 @@
 # Moonlander MIDI & MP3 Jukebox + 10 Persistent Key Slots
 
-Play `.mid` / `.midi` or `.mp3` / `.wav` / `.ogg` songs on your ZSA Moonlander's speaker over USB Raw HID (without breaking ZSA Keymapp or Oryx Live Training), **crop songs visually**, save up to **10 songs permanently into internal STM32 Flash** on dedicated Layer 1 keys (`MO(1) + 1..9, 0`), or export QMK `SONG(...)` C arrays.
+Play `.mid` / `.midi` or `.mp3` / `.wav` / `.ogg` songs on your ZSA Moonlander's speaker over USB Raw HID (without breaking ZSA Keymapp or Oryx Live Training), **crop songs visually**, save up to **10 songs permanently into internal STM32 Flash** on dedicated Layer 1 keys (`MO(1) + 1..9, 0`), **swap slots** via drag-and-drop or click, or export QMK `SONG(...)` C arrays.
 
 ## 1. Launch the Jukebox on Your PC
 1. Double-click `jukebox\jukebox.cmd` (uses built-in Windows PowerShell — no Python, Node, or admin privileges required) to open `http://localhost:8765/`.
@@ -15,11 +15,13 @@ Play `.mid` / `.midi` or `.mp3` / `.wav` / `.ogg` songs on your ZSA Moonlander's
   - Click **Download .mid** anytime to save the full transcribed Standard MIDI File.
 
 ## 3. Cropping Songs Before Saving
-- Drag the **green Start (`S`)** and **amber End (`E`)** handles directly on the piano roll (or use the `Crop Start` / `Crop End` sliders, `Start = Playhead`, `End = Playhead`, and **Fit to Slot (252)** buttons).
-- All playback (`Preview Cropped on PC`, `Upload & Play in RAM`, `Live Stream Cropped`), `Export Cropped .mid`, `SONG(...)` C export, and Flash slot saves use your cropped window.
+- Drag the **green Start (`S`)** and **amber End (`E`)** handles directly on the piano roll (or use `Crop Start` / `Crop End`, `Start = Playhead`, `End = Playhead`, and **Fit to Slot (252)**).
+- Press `Space` anytime to toggle PC preview playback of your cropped window.
 
-## 4. Saving Songs Permanently to Layer 1 Keys (`MO(1) + 1..9, 0`)
-- Under **4. Persistent Moonlander Key Slots**, click **Save Crop** (or **Overwrite**) on **Slot 1–10**:
-  - Writes up to **252 notes + tempo + loop flag + 7-char title** directly to the top 10 KB of the Moonlander's internal STM32F303 Flash (survives unplugging and PC reboots — no reflashing needed when swapping songs!).
-  - On the keyboard, hold `MO(1)`: keys `1`–`9` and `0` glow **EVA green** for saved slots and **purple** for empty slots.
-  - Press `MO(1) + 1..9, 0` to play that saved slot; press the same key again (or `PLAY_EVANGELION`) to stop.
+## 4. Persistent Layer 1 Key Slots (`MO(1) + 1..9, 0`) & Stop Key
+- **Save:** Edit the 7-character **Flash Label** if desired and click **Save** (or **Overwrite**) on **Slot 1–10**.
+- **Swap / Reorder:** Drag any saved slot card onto another slot (or click **Swap** → **Swap Here**) to swap them directly in Moonlander Flash.
+- **Play / Stop on Keyboard:**
+  - Hold `MO(1)`: saved slots `1`–`9`, `0` glow **EVA green**, empty slots glow **purple**, and the dedicated **Stop** key (`MO(1) + top-right Backspace`) glows **soft red**.
+  - Press `MO(1) + 1..9, 0` to play a slot (or press the same slot again to stop).
+  - Press `MO(1) + top-right Backspace` (`STOP_SONG`) anytime to immediately stop any playing slot, RAM song, or USB stream.
