@@ -12,6 +12,7 @@
       --border: #312657;
       --accent: #a855f7;
       --accent-2: #4ade80;
+      --amber: #fbbf24;
       --text: #f3f0ff;
       --muted: #a39ac2;
       --warn: #fbbf24;
@@ -193,6 +194,14 @@
     button.green:hover:not(:disabled) {
       background: rgba(34, 197, 94, 0.32);
     }
+    button.amber {
+      background: rgba(251, 191, 36, 0.16);
+      border-color: rgba(251, 191, 36, 0.55);
+      color: #fde68a;
+    }
+    button.amber:hover:not(:disabled) {
+      background: rgba(251, 191, 36, 0.26);
+    }
     button.danger {
       background: rgba(239, 68, 68, 0.18);
       border-color: rgba(248, 113, 113, 0.55);
@@ -273,14 +282,33 @@
       gap: 6px;
       cursor: pointer;
     }
+    .crop-panel {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(29, 23, 51, 0.75);
+      border: 1px solid #3a2d66;
+    }
+    .crop-pair {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .crop-pair input[type="number"] {
+      width: 78px;
+      font-family: var(--mono);
+    }
     canvas#roll {
       width: 100%;
-      height: 150px;
+      height: 164px;
       background: #0f0c1b;
       border: 1px solid var(--border);
       border-radius: 8px;
-      cursor: pointer;
+      cursor: crosshair;
       display: block;
+      user-select: none;
     }
     .status-bar {
       display: flex;
@@ -293,14 +321,14 @@
     }
     .slots-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
     }
     .slot-card {
       background: var(--panel-2);
       border: 1px solid #3a2d66;
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -315,11 +343,11 @@
       justify-content: space-between;
       gap: 8px;
       font-weight: 700;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
     }
     .keycap {
       font-family: var(--mono);
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       padding: 2px 7px;
       border-radius: 5px;
       background: #100c1d;
@@ -348,9 +376,9 @@
       <div>
         <h1>
           Moonlander MIDI &amp; MP3 Jukebox
-          <span class="badge">EVA-01 Raw HID + Flash Slots</span>
+          <span class="badge">EVA-01 Raw HID + 10 Flash Slots</span>
         </h1>
-        <div class="muted">Drop any <code>.mid</code> or <code>.mp3</code>/<code>.wav</code> file to transcribe, stream over USB, save permanently to <code>MO(1) + 1..4</code>, or export QMK C code.</div>
+        <div class="muted">Drop any <code>.mid</code> or <code>.mp3</code>/<code>.wav</code> file, visually crop the section you want, save permanently to <code>MO(1) + 1..0</code>, or export QMK C code.</div>
       </div>
       <div class="btn-row">
         <span id="hidStatus" class="badge warn">Keyboard: Disconnected</span>
@@ -456,10 +484,6 @@
             <input type="range" id="rngGap" min="0" max="80" step="5" value="35" />
           </label>
           <label class="ctrl">
-            <span>MIDI Start Offset: <span id="lblStartSec" class="val">0.0s</span></span>
-            <input type="range" id="rngStartSec" min="0" max="300" step="0.5" value="0" />
-          </label>
-          <label class="ctrl">
             Max Notes (RAM Buffer / C Export)
             <input type="number" id="numMaxNotes" min="16" max="512" step="16" value="512" />
           </label>
@@ -475,19 +499,53 @@
 
     <div class="card">
       <h2>
-        <span>3. Melody Timeline &amp; Live Playback</span>
-        <span id="nowPlayingNote" class="badge">Idle</span>
+        <span>3. Visual Song Cropper &amp; Playback</span>
+        <div class="btn-row">
+          <span id="cropFitBadge" class="badge">No song loaded</span>
+          <span id="nowPlayingNote" class="badge">Idle</span>
+        </div>
       </h2>
-      <canvas id="roll" width="1100" height="150" title="Click anywhere on the timeline to scrub"></canvas>
+      <div class="muted">
+        Drag the <strong style="color:var(--accent-2);">green Start</strong> and <strong style="color:var(--amber);">amber End</strong> handles on the piano roll to crop the exact section you want to preview, export, or save to a key slot. Click inside the timeline to scrub.
+      </div>
+      <canvas id="roll" width="1100" height="164"></canvas>
+
+      <div class="crop-panel">
+        <label class="ctrl">
+          <span>Crop Start (sec)</span>
+          <div class="crop-pair">
+            <input type="range" id="rngCropStart" min="0" max="10" step="0.1" value="0" />
+            <input type="number" id="numCropStart" min="0" max="10" step="0.1" value="0" />
+          </div>
+        </label>
+        <label class="ctrl">
+          <span>Crop End (sec)</span>
+          <div class="crop-pair">
+            <input type="range" id="rngCropEnd" min="0" max="10" step="0.1" value="10" />
+            <input type="number" id="numCropEnd" min="0" max="10" step="0.1" value="10" />
+          </div>
+        </label>
+        <div class="ctrl" style="justify-content:flex-end;">
+          <span>Quick Crop Tools</span>
+          <div class="btn-row">
+            <button id="btnCropSetStart" class="sm" type="button" disabled title="Set Crop Start to current playhead">Start = Playhead</button>
+            <button id="btnCropSetEnd" class="sm" type="button" disabled title="Set Crop End to current playhead">End = Playhead</button>
+            <button id="btnCropFitSlot" class="sm amber" type="button" disabled title="Trim Crop End so the cropped melody fits 100% into a Flash slot">Fit to Slot (252)</button>
+            <button id="btnCropReset" class="sm" type="button" disabled>Full Song</button>
+          </div>
+        </div>
+      </div>
+
       <div class="status-bar">
-        <span id="timeReadout">0:00.0 / 0:00.0</span>
+        <span id="timeReadout">Crop: 0:00.0 &rarr; 0:00.0 (0.0s)</span>
         <span id="modeReadout">Ready</span>
       </div>
       <div class="btn-row">
-        <button id="btnPcPlay" disabled>Preview on PC Speaker</button>
-        <button id="btnUsbUpload" class="green" disabled title="Uploads up to 512 notes to Moonlander SRAM and plays autonomously">Upload &amp; Play in RAM (&le;512 notes)</button>
-        <button id="btnUsbStream" class="primary" disabled title="Streams notes of unlimited length in real time from this browser tab">Live Stream to Moonlander (Full Song)</button>
+        <button id="btnPcPlay" disabled>Preview Cropped on PC</button>
+        <button id="btnUsbUpload" class="green" disabled title="Uploads cropped melody (<=512 notes) to Moonlander SRAM">Upload &amp; Play in RAM (&le;512)</button>
+        <button id="btnUsbStream" class="primary" disabled title="Streams cropped melody of any length in real time from this tab">Live Stream Cropped</button>
         <button id="btnStop" class="danger" disabled>Stop All</button>
+        <button id="btnDownloadCroppedMid" type="button" disabled title="Export the cropped melody as a clean .mid file">Export Cropped .mid</button>
         <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--muted);">
           PC Vol
           <input type="range" id="rngVolume" min="0" max="0.4" step="0.02" value="0.12" style="width:90px;" />
@@ -497,18 +555,18 @@
 
     <div class="card">
       <h2>
-        <span>4. Persistent Moonlander Key Slots (Survives Unplug &amp; Reboot)</span>
-        <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..4 on keyboard (up to 252 notes/slot)</span>
+        <span>4. Persistent Moonlander Key Slots (10 Slots — Survives Unplug &amp; Reboot)</span>
+        <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..9, 0 on keyboard (up to 252 notes/slot)</span>
       </h2>
       <div class="muted">
-        Save up to 4 songs directly into the Moonlander's internal STM32 Flash. When holding <code>MO(1)</code> on your keyboard, keys <code>1</code>–<code>4</code> glow <strong style="color:var(--accent-2);">EVA green</strong> when a song is saved (or purple when empty). Press the same key combo again (or <code>PLAY_EVANGELION</code>) to stop.
+        Save up to <strong>10 cropped songs</strong> directly into the Moonlander's internal STM32 Flash across the top number row on Layer 1 (<code>MO(1) + 1..9, 0</code>). Saved keys glow <strong style="color:var(--accent-2);">EVA green</strong> when holding <code>MO(1)</code>; empty keys glow purple. Press the same key again (or <code>PLAY_EVANGELION</code>) to stop.
       </div>
       <div id="slotsGrid" class="slots-grid"></div>
     </div>
 
     <div class="card">
       <h2>
-        <span>5. QMK <code>SONG(...)</code> C Code Exporter (for <code>WAZaM/keymap.c</code>)</span>
+        <span>5. QMK <code>SONG(...)</code> C Code Exporter (Cropped Selection, for <code>WAZaM/keymap.c</code>)</span>
         <div class="btn-row">
           <input type="text" id="txtSongName" value="custom_midi_song" style="width:170px;" placeholder="Song tag / C identifier" />
           <button id="btnCopyC" disabled>Copy C Code</button>
@@ -523,7 +581,7 @@
 (() => {
   "use strict";
 
-  // --- Constants: ZSA Moonlander Raw HID + Jukebox v2 wire protocol ---
+  // --- Constants: ZSA Moonlander Raw HID + Jukebox v3 wire protocol ---
   const ZSA_VID = 0x3297;
   const RAW_USAGE_PAGE = 0xFF60;
   const RAW_USAGE_ID = 0x61;
@@ -542,7 +600,7 @@
   const CMD_SLOT_CLEAR = 0x09;
   const CMD_SLOT_INFO  = 0x0A;
 
-  const SLOT_COUNT = 4;
+  const MAX_SLOTS_UI = 10;
   const SLOT_MAX_NOTES_DEFAULT = 252;
 
   const QMK_PITCH_NAMES = ["C", "DF", "D", "EF", "E", "F", "GF", "G", "AF", "A", "BF", "B"];
@@ -599,6 +657,10 @@
     return `${min}:${sec}`;
   }
 
+  function slotKeyLabel(slotIdx) {
+    return slotIdx === 9 ? "0" : String(slotIdx + 1);
+  }
+
   function writeVarLen(v) {
     let val = Math.max(0, Math.round(v));
     const out = [val & 0x7F];
@@ -606,9 +668,8 @@
     return out;
   }
 
-  // --- Standard MIDI File (.mid) Encoder (for Audio->MIDI export & Demo) ---
+  // --- Standard MIDI File (.mid) Encoder ---
   function encodeNotesToSmfBuffer(noteList, bpm = 120, trackTitle = "Transcribed Audio", program = 80) {
-    // noteList: [{ startSec, durationSec, midi, velocity (1..127) }]
     const tpq = 480;
     const secToTick = (sec) => Math.max(0, Math.round((sec * bpm * tpq) / 60));
     const midiEvents = [];
@@ -622,7 +683,6 @@
       midiEvents.push({ tick: eTick, type: "off", midi: m, vel: 0 });
     }
 
-    // Sort events: at equal ticks, Note Off comes before Note On so retriggered notes articulate cleanly
     midiEvents.sort((a, b) => a.tick - b.tick || (a.type === "off" ? -1 : 1) - (b.type === "off" ? -1 : 1));
 
     const trk = [];
@@ -730,11 +790,8 @@
           status = runningStatus;
         } else {
           pos++;
-          if (status < 0xF0) {
-            runningStatus = status;
-          } else if (status === 0xF0 || status === 0xF7) {
-            runningStatus = 0;
-          }
+          if (status < 0xF0) runningStatus = status;
+          else if (status === 0xF0 || status === 0xF7) runningStatus = 0;
         }
 
         const type = status & 0xF0;
@@ -893,7 +950,7 @@
     return { format, ticksPerBeat, initialBpm, totalDurationMs, tracks: rawTracks };
   }
 
-  // --- Audio (.mp3 / .wav / .ogg) -> MIDI Engines (Spotify Basic Pitch CDN + Offline YIN DSP) ---
+  // --- Audio (.mp3 / .wav / .ogg) -> MIDI Engines ---
   let basicPitchModulePromise = null;
   let basicPitchInstancePromise = null;
 
@@ -943,24 +1000,21 @@
     return await offline.startRendering();
   }
 
-  // Pure-JS YIN Monophonic Pitch Detector (fast offline fallback)
   function runYinPitchFrames(monoBuffer) {
     const samples = monoBuffer.getChannelData(0);
     const sr = monoBuffer.sampleRate;
-    const windowSize = 1024; // ~46 ms at 22050 Hz
-    const halfWin = 512;     // min freq ~43 Hz
-    const minTau = Math.floor(sr / 1800); // max freq ~1800 Hz (A#6)
-    const maxTau = Math.min(halfWin - 1, Math.floor(sr / 95)); // min freq ~95 Hz (G2)
-    const hop = 256;         // ~11.6 ms hop
+    const windowSize = 1024;
+    const halfWin = 512;
+    const minTau = Math.floor(sr / 1800);
+    const maxTau = Math.min(halfWin - 1, Math.floor(sr / 95));
+    const hop = 256;
 
-    // Peak normalize
     let maxAbs = 0.0001;
     for (let i = 0; i < samples.length; i++) {
       const a = Math.abs(samples[i]);
       if (a > maxAbs) maxAbs = a;
     }
 
-    const diff = new Float32Array(maxTau + 1);
     const cmndf = new Float32Array(maxTau + 1);
     const frames = [];
 
@@ -985,39 +1039,30 @@
           const d = samples[offset + i] - samples[offset + i + tau];
           sum += d * d;
         }
-        diff[tau] = sum;
         runningSum += sum;
         cmndf[tau] = runningSum > 0 ? (sum * tau) / runningSum : 1;
       }
 
-      let bestTau = -1;
-      let minVal = 1.0;
-      const targetAperiodicity = 0.35;
+      let bestTau = -1, minVal = 1.0;
       for (let tau = minTau; tau <= maxTau; tau++) {
-        if (cmndf[tau] < targetAperiodicity) {
+        if (cmndf[tau] < 0.35) {
           while (tau + 1 <= maxTau && cmndf[tau + 1] < cmndf[tau]) tau++;
           bestTau = tau;
           minVal = cmndf[tau];
           break;
         }
-        if (cmndf[tau] < minVal) {
-          minVal = cmndf[tau];
-          bestTau = tau;
-        }
+        if (cmndf[tau] < minVal) { minVal = cmndf[tau]; bestTau = tau; }
       }
 
       if (bestTau > 0 && minVal < 0.55) {
-        // Parabolic interpolation
         let refinedTau = bestTau;
         if (bestTau > 1 && bestTau < maxTau) {
           const s0 = cmndf[bestTau - 1], s1 = cmndf[bestTau], s2 = cmndf[bestTau + 1];
           const denom = 2 * s1 - s2 - s0;
           if (Math.abs(denom) > 1e-6) refinedTau = bestTau + (s2 - s0) / (2 * denom);
         }
-        const freq = sr / refinedTau;
-        const midi = freqToMidi(freq);
-        const clarity = Math.max(0, 1 - minVal);
-        frames.push({ timeSec, midi, clarity, rms });
+        const midi = freqToMidi(sr / refinedTau);
+        frames.push({ timeSec, midi, clarity: Math.max(0, 1 - minVal), rms });
       } else {
         frames.push({ timeSec, midi: -1, clarity: 0, rms });
       }
@@ -1029,7 +1074,6 @@
     const { hopSec, frames } = yinData;
     if (!frames.length) return [];
 
-    // 3-frame median smoothing on voiced MIDI pitches to kill single-frame drum spikes
     const smoothed = frames.map((f, i) => {
       if (f.midi < 0 || f.clarity < clarityThreshold) return -1;
       const p0 = frames[i - 1]?.clarity >= clarityThreshold ? frames[i - 1].midi : f.midi;
@@ -1064,9 +1108,9 @@
     return notes.filter((n) => n.durationSec >= minSec);
   }
 
-  // --- Monophonic Melody Extractor + Conditioner ---
-  function buildMonophonicTimeline(midiData, selectedTrackIndices, opts) {
-    const { includeDrums, polyMode, manualOctave, autoOctave, speedMult, repeatGapMs, startOffsetMs } = opts;
+  // --- Monophonic Melody Extractor + Cropper ---
+  function buildFullMonophonicTimeline(midiData, selectedTrackIndices, opts) {
+    const { includeDrums, polyMode, manualOctave, autoOctave, speedMult, repeatGapMs } = opts;
 
     const pool = [];
     for (const idx of selectedTrackIndices) {
@@ -1074,15 +1118,15 @@
       if (!tr || (tr.isDrums && !includeDrums)) continue;
       for (const n of tr.notes) {
         if (!includeDrums && n.channel === 9) continue;
-        const s = (n.startMs - startOffsetMs) / speedMult;
-        const e = (n.endMs - startOffsetMs) / speedMult;
+        const s = n.startMs / speedMult;
+        const e = n.endMs / speedMult;
         if (e <= 0) continue;
         pool.push({ startMs: Math.max(0, s), endMs: Math.max(10, e), midi: n.midi });
       }
     }
 
     if (pool.length === 0) {
-      return { events: [], effectiveOctaveShift: manualOctave, baseBpm: midiData.initialBpm };
+      return { events: [], totalMs: 0, effectiveOctaveShift: manualOctave, baseBpm: midiData.initialBpm };
     }
 
     pool.sort((a, b) => a.startMs - b.startMs || b.midi - a.midi);
@@ -1194,16 +1238,48 @@
       cursorMs = cur.startMs + playDur;
     }
 
+    const totalMs = events.length ? events[events.length - 1].startMs + events[events.length - 1].durationMs : 0;
     const scaledBpm = Math.max(20, Math.min(255, Math.round(midiData.initialBpm * speedMult)));
-    return { events, effectiveOctaveShift: totalOctShift, baseBpm: scaledBpm };
+    return { events, totalMs, effectiveOctaveShift: totalOctShift, baseBpm: scaledBpm };
+  }
+
+  function cropTimelineEvents(fullEvents, cropStartMs, cropEndMs) {
+    const sliced = [];
+    for (const ev of fullEvents) {
+      const s = Math.max(cropStartMs, ev.startMs);
+      const e = Math.min(cropEndMs, ev.startMs + ev.durationMs);
+      if (e - s >= 10) {
+        sliced.push({
+          isRest: ev.isRest,
+          midi: ev.midi,
+          freq: ev.freq,
+          origStartMs: s,
+          startMs: s - cropStartMs,
+          durationMs: e - s
+        });
+      }
+    }
+    // Trim leading & trailing rests inside the crop window so playback starts/ends cleanly
+    while (sliced.length > 0 && sliced[0].isRest) sliced.shift();
+    while (sliced.length > 0 && sliced[sliced.length - 1].isRest) sliced.pop();
+    if (sliced.length > 0 && sliced[0].startMs > 0) {
+      const shift = sliced[0].startMs;
+      for (const ev of sliced) ev.startMs -= shift;
+    }
+    const durationMs = sliced.length ? sliced[sliced.length - 1].startMs + sliced[sliced.length - 1].durationMs : 0;
+    return { events: sliced, durationMs };
   }
 
   function timelineToQmkNotes(events, bpm, maxNotes) {
     const clampedBpm = Math.max(20, Math.min(255, bpm || 120));
     const msPerUnit = 60000 / (clampedBpm * 64);
     const out = [];
+    let truncated = false;
     for (const ev of events) {
-      if (out.length >= maxNotes) break;
+      if (out.length >= maxNotes) {
+        truncated = true;
+        break;
+      }
       const units = Math.max(1, Math.min(65535, Math.round(ev.durationMs / msPerUnit)));
       if (ev.isRest) {
         if (out.length > 0 && out[out.length - 1].isRest) {
@@ -1216,7 +1292,42 @@
       }
     }
     while (out.length > 0 && out[out.length - 1].isRest) out.pop();
-    return { bpm: clampedBpm, notes: out };
+    return { bpm: clampedBpm, notes: out, truncated };
+  }
+
+  function countQmkEntries(events, bpm) {
+    return timelineToQmkNotes(events, bpm, 100000).notes.length;
+  }
+
+  function findEndMsForMaxQmkNotes(fullEvents, cropStartMs, bpm, targetMaxEntries) {
+    const msPerUnit = 60000 / (Math.max(20, Math.min(255, bpm || 120)) * 64);
+    let qmkCount = 0;
+    let prevRest = false;
+    let lastEndMs = cropStartMs;
+    let started = false;
+
+    for (const ev of fullEvents) {
+      const evEnd = ev.startMs + ev.durationMs;
+      if (evEnd <= cropStartMs + 10) continue;
+      const s = Math.max(cropStartMs, ev.startMs);
+      if (ev.isRest && !started) continue;
+      if (ev.durationMs < 10 || evEnd - s < 10) continue;
+
+      if (ev.isRest) {
+        if (!prevRest) {
+          if (qmkCount + 1 > targetMaxEntries) break;
+          qmkCount++;
+          prevRest = true;
+        }
+      } else {
+        started = true;
+        prevRest = false;
+        if (qmkCount + 1 > targetMaxEntries) break;
+        qmkCount++;
+      }
+      lastEndMs = evEnd;
+    }
+    return Math.max(cropStartMs + 0.1 * 1000, lastEndMs + Math.min(50, msPerUnit));
   }
 
   function generateQmkCCode(qmkData, rawName) {
@@ -1267,28 +1378,31 @@
   // --- UI & Playback State ---
   let currentMidi = null;
   let selectedTracks = new Set();
-  let currentTimeline = { events: [], effectiveOctaveShift: 0, baseBpm: 120 };
-  let currentQmk = { bpm: 120, notes: [] };
+  let fullTimeline = { events: [], totalMs: 0, effectiveOctaveShift: 0, baseBpm: 120 };
+  let croppedTimeline = { events: [], durationMs: 0 };
+  let currentQmk = { bpm: 120, notes: [], truncated: false };
+  let totalCroppedQmkEntries = 0;
+
+  let cropStartMs = 0;
+  let cropEndMs = 0;
+  let lastPlayheadFullMs = 0;
+  let dragMode = null; // "start" | "end" | null
 
   // Audio -> MIDI state
   let loadedAudioBuffer = null;
   let loadedAudioBaseName = "transcribed_audio";
   let auditionSource = null;
-  let cachedBasicPitch = null; // { key, mod, frames, onsets, contours }
-  let cachedYin = null;        // { key, data }
+  let cachedBasicPitch = null;
+  let cachedYin = null;
   let lastTranscribedSmf = null;
 
   // WebHID & Persistent Slots state
   let hidDevice = null;
   let firmwareProtocolVer = 0;
+  let activeSlotCount = MAX_SLOTS_UI;
   let slotMaxNotes = SLOT_MAX_NOTES_DEFAULT;
-  let slotsState = Array.from({ length: SLOT_COUNT }, (_, i) => ({
-    index: i,
-    valid: false,
-    noteCount: 0,
-    bpm: 120,
-    loop: false,
-    title: ""
+  let slotsState = Array.from({ length: MAX_SLOTS_UI }, (_, i) => ({
+    index: i, valid: false, noteCount: 0, bpm: 120, loop: false, title: ""
   }));
 
   let audioCtx = null;
@@ -1342,8 +1456,6 @@
   const lblSpeed = el("lblSpeed");
   const rngGap = el("rngGap");
   const lblGap = el("lblGap");
-  const rngStartSec = el("rngStartSec");
-  const lblStartSec = el("lblStartSec");
   const numMaxNotes = el("numMaxNotes");
   const chkAutoOctave = el("chkAutoOctave");
   const chkLoop = el("chkLoop");
@@ -1351,13 +1463,23 @@
   const convStats = el("convStats");
   const canvas = el("roll");
   const ctx2d = canvas.getContext("2d");
+  const cropFitBadge = el("cropFitBadge");
   const nowPlayingNote = el("nowPlayingNote");
+  const rngCropStart = el("rngCropStart");
+  const numCropStart = el("numCropStart");
+  const rngCropEnd = el("rngCropEnd");
+  const numCropEnd = el("numCropEnd");
+  const btnCropSetStart = el("btnCropSetStart");
+  const btnCropSetEnd = el("btnCropSetEnd");
+  const btnCropFitSlot = el("btnCropFitSlot");
+  const btnCropReset = el("btnCropReset");
   const timeReadout = el("timeReadout");
   const modeReadout = el("modeReadout");
   const btnPcPlay = el("btnPcPlay");
   const btnUsbUpload = el("btnUsbUpload");
   const btnUsbStream = el("btnUsbStream");
   const btnStop = el("btnStop");
+  const btnDownloadCroppedMid = el("btnDownloadCroppedMid");
   const rngVolume = el("rngVolume");
   const flashInfoBadge = el("flashInfoBadge");
   const slotsGrid = el("slotsGrid");
@@ -1381,15 +1503,17 @@
     }
   }
 
-  // --- Persistent Slots UI ---
+  // --- Persistent Slots UI (supports 4 or 10 slots depending on firmware version) ---
   function renderSlotsGrid() {
     slotsGrid.innerHTML = "";
     const hasHid = Boolean(hidDevice && hidDevice.opened);
     const supportsSlots = firmwareProtocolVer >= 2;
     const hasNotes = currentQmk.notes.length > 0;
+    const countToRender = supportsSlots ? activeSlotCount : MAX_SLOTS_UI;
 
-    for (let i = 0; i < SLOT_COUNT; i++) {
+    for (let i = 0; i < countToRender; i++) {
       const s = slotsState[i];
+      const keyLbl = slotKeyLabel(i);
       const card = document.createElement("div");
       card.className = "slot-card" + (s.valid ? " populated" : "");
       const metaText = s.valid
@@ -1399,12 +1523,12 @@
       card.innerHTML = `
         <div class="slot-head">
           <span>Slot ${i + 1}</span>
-          <span class="keycap">MO(1) + ${i + 1}</span>
+          <span class="keycap">MO(1) + ${keyLbl}</span>
         </div>
-        <div style="font-size:0.82rem; min-height:20px;">${metaText}</div>
+        <div style="font-size:0.81rem; min-height:20px;">${metaText}</div>
         <div class="btn-row" style="margin-top:auto;">
           <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasNotes) ? "disabled" : ""}>
-            ${s.valid ? "Overwrite" : "Save Song"}
+            ${s.valid ? "Overwrite" : "Save Crop"}
           </button>
           <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Play</button>
           <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Clear</button>
@@ -1414,14 +1538,14 @@
     }
 
     if (hasHid && firmwareProtocolVer === 1) {
-      flashInfoBadge.textContent = "Firmware v1 detected — flash updated firmware to enable persistent MO(1) + 1..4 slots";
+      flashInfoBadge.textContent = "Firmware v1 detected — flash updated firmware to enable persistent MO(1) + 1..0 slots";
       flashInfoBadge.className = "badge warn";
     } else if (hasHid && firmwareProtocolVer >= 2) {
-      const used = slotsState.filter((s) => s.valid).length;
-      flashInfoBadge.textContent = `${used}/${SLOT_COUNT} Flash slots saved (max ${slotMaxNotes} notes/slot)`;
+      const used = slotsState.slice(0, activeSlotCount).filter((s) => s.valid).length;
+      flashInfoBadge.textContent = `${used}/${activeSlotCount} Flash slots saved (max ${slotMaxNotes} notes/slot)`;
       flashInfoBadge.className = "badge ok";
     } else {
-      flashInfoBadge.textContent = "Hold MO(1) + press 1..4 on keyboard (up to 252 notes/slot)";
+      flashInfoBadge.textContent = "Hold MO(1) + press 1..9, 0 on keyboard (up to 252 notes/slot)";
       flashInfoBadge.className = "badge";
     }
   }
@@ -1462,7 +1586,7 @@
 
   async function refreshAllSlotsInfo() {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
-    for (let i = 0; i < SLOT_COUNT; i++) {
+    for (let i = 0; i < activeSlotCount; i++) {
       await sendHidPacket(CMD_SLOT_INFO, [i]);
     }
   }
@@ -1475,12 +1599,12 @@
       btnConnect.textContent = "Reconnect / Refresh";
     } else {
       firmwareProtocolVer = 0;
+      activeSlotCount = MAX_SLOTS_UI;
       hidStatus.textContent = "Keyboard: Disconnected";
       hidStatus.className = "badge warn";
       btnConnect.textContent = "Connect Moonlander (WebHID)";
     }
     updateButtons();
-    renderSlotsGrid();
   }
 
   async function attachHidDevice(dev) {
@@ -1492,17 +1616,25 @@
       if (data[2] === 0x81 && data.length >= 9) {
         firmwareProtocolVer = data[3];
         const maxNotes = data[7] | (data[8] << 8);
-        if (firmwareProtocolVer >= 2 && data.length >= 13) {
+        if (firmwareProtocolVer >= 3 && data.length >= 15) {
+          activeSlotCount = Math.min(MAX_SLOTS_UI, data[9] || 10);
           const flashKb = data[10] | (data[11] << 8);
           slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
-          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, 4 Slots)`);
+          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, ${activeSlotCount} Slots)`);
+          refreshAllSlotsInfo();
+        } else if (firmwareProtocolVer === 2 && data.length >= 13) {
+          activeSlotCount = 4;
+          const flashKb = data[10] | (data[11] << 8);
+          slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
+          setHidConnected(dev, `Moonlander Ready (v2, ${flashKb}KB Flash, 4 Slots)`);
           refreshAllSlotsInfo();
         } else {
+          activeSlotCount = 0;
           setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${maxNotes}-note RAM)`);
         }
       } else if (data[2] === 0x8A && data.length >= 17) {
         const sIdx = data[3];
-        if (sIdx < SLOT_COUNT) {
+        if (sIdx < MAX_SLOTS_UI) {
           const valid = data[4] === 1;
           const noteCount = data[5] | (data[6] << 8);
           const bpm = data[7] || 120;
@@ -1518,9 +1650,10 @@
         const ok = data[3] === 0;
         const sIdx = data[4];
         const savedNotes = data[5] | (data[6] << 8);
+        const keyLbl = slotKeyLabel(sIdx);
         if (ok) {
           modeReadout.textContent = savedNotes > 0
-            ? `Saved ${savedNotes} notes to Slot ${sIdx + 1} — press MO(1) + ${sIdx + 1} anytime on your keyboard!`
+            ? `Saved ${savedNotes} notes to Slot ${sIdx + 1} — press MO(1) + ${keyLbl} anytime on your keyboard!`
             : `Cleared Slot ${sIdx + 1}.`;
         } else {
           modeReadout.textContent = `Flash write failed for Slot ${sIdx + 1}.`;
@@ -1561,7 +1694,7 @@
     });
   }
 
-  // --- WebAudio PC Speaker Chiptune Preview + Audio Clip Audition ---
+  // --- WebAudio ---
   function ensureAudioCtx() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -1632,28 +1765,21 @@
     drawPianoRoll(0);
   }
 
-  function getTotalTimelineMs() {
-    const evs = currentTimeline.events;
-    if (!evs.length) return 0;
-    const last = evs[evs.length - 1];
-    return last.startMs + last.durationMs;
-  }
-
-  function startRealtimePlayback(mode, startAtMs = 0) {
+  function startRealtimePlayback(mode, startOffsetInCropMs = 0) {
     stopPlayback(mode === "usbStream");
-    const evs = currentTimeline.events;
+    const evs = croppedTimeline.events;
     if (!evs.length) return;
     if (mode === "pc" || chkAlsoPcAudio.checked) ensureAudioCtx();
 
-    let idx = evs.findIndex((e) => e.startMs + e.durationMs > startAtMs);
+    let idx = evs.findIndex((e) => e.startMs + e.durationMs > startOffsetInCropMs);
     if (idx < 0) idx = 0;
 
     playbackState.active = true;
     playbackState.mode = mode;
-    playbackState.offsetMs = startAtMs;
+    playbackState.offsetMs = startOffsetInCropMs;
     playbackState.startTimePerf = performance.now();
     playbackState.eventIdx = idx;
-    modeReadout.textContent = mode === "usbStream" ? "Live Streaming over USB Raw HID..." : "Previewing on PC Speaker...";
+    modeReadout.textContent = mode === "usbStream" ? "Live Streaming cropped section over USB..." : "Previewing cropped section on PC...";
     updateButtons();
 
     function scheduleNext() {
@@ -1664,7 +1790,7 @@
       }
       if (playbackState.eventIdx >= evs.length) {
         stopPlayback(mode === "usbStream");
-        modeReadout.textContent = "Finished";
+        modeReadout.textContent = "Finished cropped section";
         return;
       }
 
@@ -1700,10 +1826,11 @@
 
     function renderTick() {
       if (!playbackState.active) return;
-      const elapsed = (performance.now() - playbackState.startTimePerf) + playbackState.offsetMs;
-      const total = getTotalTimelineMs();
-      timeReadout.textContent = `${formatTime(Math.min(elapsed, total))} / ${formatTime(total)}`;
-      drawPianoRoll(elapsed);
+      const elapsedInCrop = (performance.now() - playbackState.startTimePerf) + playbackState.offsetMs;
+      const firstOrig = evs[0]?.origStartMs ?? cropStartMs;
+      const absMs = Math.min(cropEndMs, firstOrig + elapsedInCrop);
+      lastPlayheadFullMs = absMs;
+      drawPianoRoll(absMs);
       playbackState.rafId = requestAnimationFrame(renderTick);
     }
 
@@ -1731,7 +1858,7 @@
     if (!hidDevice || !hidDevice.opened || !currentQmk.notes.length) return;
     await stopPlayback(true);
     const notes = currentQmk.notes.slice(0, 512);
-    modeReadout.textContent = `Uploading ${notes.length} notes to Moonlander SRAM...`;
+    modeReadout.textContent = `Uploading ${notes.length} cropped notes to Moonlander SRAM...`;
     const ok = await uploadNotesToRamBuffer(notes);
     if (!ok) { modeReadout.textContent = "USB upload interrupted."; return; }
 
@@ -1741,7 +1868,7 @@
     btnStop.disabled = false;
     nowPlayingNote.textContent = `RAM Buffer (${notes.length} notes @ ${currentQmk.bpm} BPM)`;
     nowPlayingNote.className = "badge ok";
-    modeReadout.textContent = "Playing autonomously from Moonlander RAM.";
+    modeReadout.textContent = "Playing cropped melody from Moonlander RAM.";
   }
 
   async function saveCurrentSongToSlot(slotIdx) {
@@ -1751,7 +1878,8 @@
     while (notes.length > 0 && notes[notes.length - 1].isRest) notes.pop();
     if (!notes.length) return;
 
-    modeReadout.textContent = `Uploading ${notes.length} notes & flashing to Slot ${slotIdx + 1} (MO(1) + ${slotIdx + 1})...`;
+    const keyLbl = slotKeyLabel(slotIdx);
+    modeReadout.textContent = `Uploading ${notes.length} notes & flashing to Slot ${slotIdx + 1} (MO(1) + ${keyLbl})...`;
     const ok = await uploadNotesToRamBuffer(notes);
     if (!ok) { modeReadout.textContent = "USB upload interrupted before Flash save."; return; }
 
@@ -1774,9 +1902,10 @@
     playbackState.mode = "usbBuffer";
     btnStop.disabled = false;
     const s = slotsState[slotIdx];
+    const keyLbl = slotKeyLabel(slotIdx);
     nowPlayingNote.textContent = `Slot ${slotIdx + 1}: ${s?.title || ""}`;
     nowPlayingNote.className = "badge ok";
-    modeReadout.textContent = `Playing saved Slot ${slotIdx + 1} (same as pressing MO(1) + ${slotIdx + 1} on keyboard).`;
+    modeReadout.textContent = `Playing saved Slot ${slotIdx + 1} (same as pressing MO(1) + ${keyLbl} on keyboard).`;
   }
 
   async function clearSavedSlot(slotIdx) {
@@ -1786,12 +1915,12 @@
     await sendHidPacket(CMD_SLOT_CLEAR, [slotIdx & 0xFF]);
   }
 
-  // --- Piano Roll Canvas Renderer ---
-  function drawPianoRoll(playheadMs = 0) {
+  // --- Visual Piano Roll + Interactive Crop Handles ---
+  function drawPianoRoll(playheadFullMs = 0) {
     const w = canvas.width, h = canvas.height;
     ctx2d.clearRect(0, 0, w, h);
 
-    const evs = currentTimeline.events;
+    const evs = fullTimeline.events;
     const pitched = evs.filter((e) => !e.isRest);
     if (!pitched.length) {
       ctx2d.fillStyle = "#756b99";
@@ -1800,7 +1929,7 @@
       return;
     }
 
-    const totalMs = Math.max(1, getTotalTimelineMs());
+    const totalMs = Math.max(1, fullTimeline.totalMs);
     let minM = 127, maxM = 0;
     for (const e of pitched) {
       if (e.midi < minM) minM = e.midi;
@@ -1816,91 +1945,210 @@
       ctx2d.beginPath(); ctx2d.moveTo(0, y); ctx2d.lineTo(w, y); ctx2d.stroke();
     }
 
+    const xStart = (cropStartMs / totalMs) * w;
+    const xEnd = (cropEndMs / totalMs) * w;
+
+    // Highlight active cropped region
+    ctx2d.fillStyle = "rgba(74, 222, 128, 0.06)";
+    ctx2d.fillRect(xStart, 0, Math.max(0, xEnd - xStart), h);
+
     for (const e of pitched) {
       const x = (e.startMs / totalMs) * w;
       const bw = Math.max(2, (e.durationMs / totalMs) * w - 0.5);
       const normY = 1 - (e.midi - baseM) / span;
       const bh = Math.max(5, Math.min(14, (h / span) * 0.9));
       const y = Math.max(2, Math.min(h - bh - 2, normY * (h - 10) + 5 - bh / 2));
-      const active = playheadMs > 0 && playheadMs >= e.startMs && playheadMs < e.startMs + e.durationMs;
-      ctx2d.fillStyle = active ? "#4ade80" : "#a855f7";
+
+      const inCrop = (e.startMs + e.durationMs) > cropStartMs && e.startMs < cropEndMs;
+      const active = playheadFullMs > 0 && playheadFullMs >= e.startMs && playheadFullMs < e.startMs + e.durationMs;
+      ctx2d.fillStyle = active ? "#4ade80" : (inCrop ? "#a855f7" : "rgba(120, 105, 165, 0.28)");
       ctx2d.fillRect(x, y, bw, bh);
     }
 
-    if (playheadMs > 0 && playheadMs <= totalMs) {
-      const px = (playheadMs / totalMs) * w;
-      ctx2d.strokeStyle = "#4ade80";
-      ctx2d.lineWidth = 2;
+    // Dim cropped-out edges
+    ctx2d.fillStyle = "rgba(8, 6, 14, 0.62)";
+    if (xStart > 0) ctx2d.fillRect(0, 0, xStart, h);
+    if (xEnd < w) ctx2d.fillRect(xEnd, 0, w - xEnd, h);
+
+    // Draw Crop Start Handle (Green) & Crop End Handle (Amber)
+    ctx2d.fillStyle = "#4ade80";
+    ctx2d.fillRect(xStart - 1.5, 0, 3, h);
+    ctx2d.fillRect(xStart - 1.5, 0, 11, 16);
+    ctx2d.fillStyle = "#08120c";
+    ctx2d.font = "bold 10px monospace";
+    ctx2d.fillText("S", xStart + 1.5, 11.5);
+
+    ctx2d.fillStyle = "#fbbf24";
+    ctx2d.fillRect(xEnd - 1.5, 0, 3, h);
+    ctx2d.fillRect(xEnd - 9.5, 0, 11, 16);
+    ctx2d.fillStyle = "#1a1204";
+    ctx2d.fillText("E", xEnd - 7, 11.5);
+
+    if (playheadFullMs > 0 && playheadFullMs <= totalMs) {
+      const px = (playheadFullMs / totalMs) * w;
+      ctx2d.strokeStyle = "#ffffff";
+      ctx2d.lineWidth = 1.5;
       ctx2d.beginPath(); ctx2d.moveTo(px, 0); ctx2d.lineTo(px, h); ctx2d.stroke();
     }
   }
 
-  canvas.addEventListener("click", (ev) => {
-    if (!currentTimeline.events.length) return;
+  function pointerToFullMs(clientX) {
     const rect = canvas.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-    const seekMs = ratio * getTotalTimelineMs();
-    if (playbackState.active && (playbackState.mode === "pc" || playbackState.mode === "usbStream")) {
-      startRealtimePlayback(playbackState.mode, seekMs);
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return ratio * fullTimeline.totalMs;
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    if (!fullTimeline.events.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+    const totalMs = Math.max(1, fullTimeline.totalMs);
+    const xStart = (cropStartMs / totalMs) * canvas.width;
+    const xEnd = (cropEndMs / totalMs) * canvas.width;
+
+    if (Math.abs(px - xStart) <= 14) {
+      dragMode = "start";
+      canvas.setPointerCapture(ev.pointerId);
+    } else if (Math.abs(px - xEnd) <= 14) {
+      dragMode = "end";
+      canvas.setPointerCapture(ev.pointerId);
     } else {
-      startRealtimePlayback(hidDevice && hidDevice.opened ? "usbStream" : "pc", seekMs);
+      const fullMs = pointerToFullMs(ev.clientX);
+      if (fullMs >= cropStartMs && fullMs <= cropEndMs) {
+        const offsetInCrop = Math.max(0, fullMs - (croppedTimeline.events[0]?.origStartMs ?? cropStartMs));
+        if (playbackState.active && (playbackState.mode === "pc" || playbackState.mode === "usbStream")) {
+          startRealtimePlayback(playbackState.mode, offsetInCrop);
+        } else {
+          startRealtimePlayback(hidDevice && hidDevice.opened ? "usbStream" : "pc", offsetInCrop);
+        }
+      } else {
+        // Clicking outside moves the nearest crop boundary
+        if (fullMs < cropStartMs) setCropBoundsMs(fullMs, cropEndMs);
+        else setCropBoundsMs(cropStartMs, fullMs);
+      }
     }
   });
 
-  // --- Recompute & Render ---
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!fullTimeline.events.length) return;
+    if (dragMode) {
+      const ms = pointerToFullMs(ev.clientX);
+      if (dragMode === "start") setCropBoundsMs(Math.min(ms, cropEndMs - 100), cropEndMs);
+      else if (dragMode === "end") setCropBoundsMs(cropStartMs, Math.max(ms, cropStartMs + 100));
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+    const totalMs = Math.max(1, fullTimeline.totalMs);
+    const xStart = (cropStartMs / totalMs) * canvas.width;
+    const xEnd = (cropEndMs / totalMs) * canvas.width;
+    canvas.style.cursor = (Math.abs(px - xStart) <= 14 || Math.abs(px - xEnd) <= 14) ? "ew-resize" : "crosshair";
+  });
+
+  canvas.addEventListener("pointerup", (ev) => {
+    if (dragMode) {
+      dragMode = null;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
+    }
+  });
+
+  // --- Crop State Synchronization ---
+  function setCropBoundsMs(startMs, endMs) {
+    const totalMs = Math.max(100, fullTimeline.totalMs);
+    cropStartMs = Math.max(0, Math.min(totalMs - 100, startMs));
+    cropEndMs = Math.max(cropStartMs + 100, Math.min(totalMs, endMs));
+    const sSec = (cropStartMs / 1000).toFixed(1);
+    const eSec = (cropEndMs / 1000).toFixed(1);
+    rngCropStart.value = sSec;
+    numCropStart.value = sSec;
+    rngCropEnd.value = eSec;
+    numCropEnd.value = eSec;
+    applyCropToOutputs();
+  }
+
+  function applyCropToOutputs() {
+    const maxNotes = Math.max(16, Math.min(512, parseInt(numMaxNotes.value, 10) || 512));
+    croppedTimeline = cropTimelineEvents(fullTimeline.events, cropStartMs, cropEndMs);
+    totalCroppedQmkEntries = countQmkEntries(croppedTimeline.events, fullTimeline.baseBpm);
+    currentQmk = timelineToQmkNotes(croppedTimeline.events, fullTimeline.baseBpm, maxNotes);
+
+    const pitchedCount = croppedTimeline.events.filter((e) => !e.isRest).length;
+    const fullPitched = fullTimeline.events.filter((e) => !e.isRest).length;
+    const octVal = parseInt(rngOctave.value, 10) || 0;
+    const octNote = fullTimeline.effectiveOctaveShift !== octVal
+      ? ` (effective oct ${fullTimeline.effectiveOctaveShift >= 0 ? "+" : ""}${fullTimeline.effectiveOctaveShift})`
+      : "";
+
+    convStats.textContent =
+      `Full: ${fullPitched} notes (${formatTime(fullTimeline.totalMs)}) | ` +
+      `Cropped: ${pitchedCount} notes (${formatTime(croppedTimeline.durationMs)}) @ ${fullTimeline.baseBpm} BPM${octNote}.`;
+
+    if (totalCroppedQmkEntries === 0) {
+      cropFitBadge.textContent = "No notes in crop";
+      cropFitBadge.className = "badge warn";
+    } else if (totalCroppedQmkEntries <= slotMaxNotes) {
+      cropFitBadge.textContent = `${totalCroppedQmkEntries}/${slotMaxNotes} Flash slot entries (Fits!)`;
+      cropFitBadge.className = "badge ok";
+    } else {
+      cropFitBadge.textContent = `${totalCroppedQmkEntries}/${slotMaxNotes} entries (Slot trims to ${slotMaxNotes}; RAM/Stream plays more)`;
+      cropFitBadge.className = "badge warn";
+    }
+
+    timeReadout.textContent = `Crop: ${formatTime(cropStartMs)} \u2192 ${formatTime(cropEndMs)} (${((cropEndMs - cropStartMs) / 1000).toFixed(1)}s)`;
+    cOutput.value = generateQmkCCode(currentQmk, txtSongName.value);
+    drawPianoRoll(lastPlayheadFullMs);
+    updateButtons();
+  }
+
   function updateButtons() {
-    const hasNotes = currentTimeline.events.some((e) => !e.isRest);
+    const hasFull = fullTimeline.events.some((e) => !e.isRest);
+    const hasNotes = currentQmk.notes.length > 0;
     const hasHid = Boolean(hidDevice && hidDevice.opened);
     btnPcPlay.disabled = !hasNotes;
     btnUsbUpload.disabled = !(hasNotes && hasHid);
     btnUsbStream.disabled = !(hasNotes && hasHid);
     btnStop.disabled = !(playbackState.active || hasHid);
+    btnDownloadCroppedMid.disabled = !hasNotes;
     btnCopyC.disabled = !hasNotes;
     btnDownloadH.disabled = !hasNotes;
+    btnCropSetStart.disabled = !hasFull;
+    btnCropSetEnd.disabled = !hasFull;
+    btnCropFitSlot.disabled = !hasFull;
+    btnCropReset.disabled = !hasFull;
     renderSlotsGrid();
   }
 
-  function recomputeMelody() {
+  function recomputeMelody(resetCropToFull = false) {
     if (!currentMidi) return;
 
     const manualOctave = parseInt(rngOctave.value, 10) || 0;
     const speedMult = parseFloat(rngSpeed.value) || 1.0;
     const repeatGapMs = parseInt(rngGap.value, 10) || 0;
-    const startSec = parseFloat(rngStartSec.value) || 0;
-    const maxNotes = Math.max(16, Math.min(512, parseInt(numMaxNotes.value, 10) || 512));
 
     lblOctave.textContent = (manualOctave >= 0 ? "+" : "") + manualOctave;
     lblSpeed.textContent = speedMult.toFixed(2) + "x";
     lblGap.textContent = repeatGapMs + " ms";
-    lblStartSec.textContent = startSec.toFixed(1) + "s";
 
-    currentTimeline = buildMonophonicTimeline(currentMidi, selectedTracks, {
+    fullTimeline = buildFullMonophonicTimeline(currentMidi, selectedTracks, {
       includeDrums: chkIncludeDrums.checked,
       polyMode: selPolyMode.value,
       manualOctave,
       autoOctave: chkAutoOctave.checked,
       speedMult,
-      repeatGapMs,
-      startOffsetMs: startSec * 1000
+      repeatGapMs
     });
 
-    currentQmk = timelineToQmkNotes(currentTimeline.events, currentTimeline.baseBpm, maxNotes);
+    const maxSec = Math.max(0.5, Math.ceil((fullTimeline.totalMs / 1000) * 10) / 10);
+    rngCropStart.max = String(maxSec);
+    numCropStart.max = String(maxSec);
+    rngCropEnd.max = String(maxSec);
+    numCropEnd.max = String(maxSec);
 
-    const pitchedCount = currentTimeline.events.filter((e) => !e.isRest).length;
-    const totalMs = getTotalTimelineMs();
-    const octNote = currentTimeline.effectiveOctaveShift !== manualOctave
-      ? ` (effective octave ${currentTimeline.effectiveOctaveShift >= 0 ? "+" : ""}${currentTimeline.effectiveOctaveShift})`
-      : "";
-    const slotFit = Math.min(currentQmk.notes.length, slotMaxNotes);
-
-    convStats.textContent =
-      `Stream: ${pitchedCount} notes (${formatTime(totalMs)}) @ ${currentTimeline.baseBpm} BPM${octNote} | ` +
-      `RAM/C: ${currentQmk.notes.length}/${maxNotes} | Flash Slot: ${slotFit}/${slotMaxNotes} entries.`;
-
-    timeReadout.textContent = `0:00.0 / ${formatTime(totalMs)}`;
-    cOutput.value = generateQmkCCode(currentQmk, txtSongName.value);
-    drawPianoRoll(0);
-    updateButtons();
+    if (resetCropToFull || cropEndMs <= cropStartMs || cropEndMs > fullTimeline.totalMs) {
+      setCropBoundsMs(0, fullTimeline.totalMs);
+    } else {
+      setCropBoundsMs(cropStartMs, cropEndMs);
+    }
   }
 
   function renderTrackList() {
@@ -1932,7 +2180,7 @@
           else selectedTracks.delete(idx);
         }
         renderTrackList();
-        recomputeMelody();
+        recomputeMelody(true);
       });
       trackList.appendChild(div);
     });
@@ -1950,10 +2198,6 @@
       fileSummary.textContent = `Failed to parse MIDI: ${err.message}`;
       return;
     }
-
-    const maxSec = Math.max(5, Math.ceil(currentMidi.totalDurationMs / 1000));
-    rngStartSec.max = String(maxSec);
-    rngStartSec.value = "0";
 
     selectedTracks.clear();
     let bestIdx = 0, bestScore = -Infinity;
@@ -1976,7 +2220,7 @@
     }
 
     renderTrackList();
-    recomputeMelody();
+    recomputeMelody(true);
   }
 
   // --- Audio File Loading & Audio->MIDI Transcription Flow ---
@@ -2023,7 +2267,7 @@
     btnDownloadMid.disabled = false;
     audioStatus.textContent =
       `Transcribed ${extractedNotes.length} MIDI notes (${engine === "basicPitch" ? "Spotify Basic Pitch AI" : "Offline YIN DSP"}). ` +
-      `Adjust sliders above to refine live, or click "Download .mid".`;
+      `Crop below before saving to a key slot, or click "Download .mid".`;
     loadMidiBuffer(lastTranscribedSmf, `${loadedAudioBaseName}.mid`, true);
   }
 
@@ -2116,7 +2360,6 @@
       `Loaded audio "${filename}" — ${formatTime(totalSec * 1000)} (${loadedAudioBuffer.sampleRate} Hz, ${loadedAudioBuffer.numberOfChannels} ch).`;
     audioBox.style.display = "flex";
 
-    // Automatically run initial transcription right away
     await runAudioTranscription();
   }
 
@@ -2179,6 +2422,26 @@
     URL.revokeObjectURL(url);
   });
 
+  btnDownloadCroppedMid.addEventListener("click", () => {
+    const notes = croppedTimeline.events
+      .filter((e) => !e.isRest)
+      .map((e) => ({
+        startSec: e.startMs / 1000,
+        durationSec: e.durationMs / 1000,
+        midi: e.midi,
+        amplitude: 0.85
+      }));
+    if (!notes.length) return;
+    const buf = encodeNotesToSmfBuffer(notes, fullTimeline.baseBpm, txtSongName.value || "cropped_song", 80);
+    const blob = new Blob([buf], { type: "audio/midi" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(txtSongName.value || "cropped_song").replace(/[^a-zA-Z0-9_-]/g, "_")}_cropped.mid`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
   [rngClipStart, rngClipDur].forEach((ctrl) => {
     ctrl.addEventListener("input", syncAudioSliderLabels);
   });
@@ -2200,10 +2463,31 @@
     }
   });
 
-  [chkIncludeDrums, selPolyMode, rngOctave, rngSpeed, rngGap, rngStartSec, numMaxNotes, chkAutoOctave].forEach((ctrl) => {
-    ctrl.addEventListener("input", recomputeMelody);
-    ctrl.addEventListener("change", recomputeMelody);
+  [chkIncludeDrums, selPolyMode, rngOctave, rngSpeed, rngGap, chkAutoOctave].forEach((ctrl) => {
+    ctrl.addEventListener("input", () => recomputeMelody(false));
+    ctrl.addEventListener("change", () => recomputeMelody(false));
   });
+  numMaxNotes.addEventListener("input", applyCropToOutputs);
+  numMaxNotes.addEventListener("change", applyCropToOutputs);
+
+  // Cropper inputs
+  rngCropStart.addEventListener("input", () => setCropBoundsMs(parseFloat(rngCropStart.value) * 1000, cropEndMs));
+  numCropStart.addEventListener("change", () => setCropBoundsMs((parseFloat(numCropStart.value) || 0) * 1000, cropEndMs));
+  rngCropEnd.addEventListener("input", () => setCropBoundsMs(cropStartMs, parseFloat(rngCropEnd.value) * 1000));
+  numCropEnd.addEventListener("change", () => setCropBoundsMs(cropStartMs, (parseFloat(numCropEnd.value) || 0) * 1000));
+
+  btnCropSetStart.addEventListener("click", () => {
+    if (lastPlayheadFullMs < cropEndMs - 100) setCropBoundsMs(lastPlayheadFullMs, cropEndMs);
+  });
+  btnCropSetEnd.addEventListener("click", () => {
+    if (lastPlayheadFullMs > cropStartMs + 100) setCropBoundsMs(cropStartMs, lastPlayheadFullMs);
+  });
+  btnCropFitSlot.addEventListener("click", () => {
+    const endMs = findEndMsForMaxQmkNotes(fullTimeline.events, cropStartMs, fullTimeline.baseBpm, slotMaxNotes);
+    setCropBoundsMs(cropStartMs, endMs);
+  });
+  btnCropReset.addEventListener("click", () => setCropBoundsMs(0, fullTimeline.totalMs));
+
   txtSongName.addEventListener("input", () => {
     cOutput.value = generateQmkCCode(currentQmk, txtSongName.value);
   });

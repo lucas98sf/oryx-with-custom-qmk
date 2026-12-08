@@ -15,6 +15,12 @@ enum custom_keycodes {
   PLAY_SLOT_2,
   PLAY_SLOT_3,
   PLAY_SLOT_4,
+  PLAY_SLOT_5,
+  PLAY_SLOT_6,
+  PLAY_SLOT_7,
+  PLAY_SLOT_8,
+  PLAY_SLOT_9,
+  PLAY_SLOT_10,
 };
 
 // Opening melody of "A Cruel Angel's Thesis" in C minor (original key).
@@ -40,10 +46,11 @@ static bool evangelion_tempo_active = false;
 // USB Raw HID Jukebox protocol + STM32F303 persistent song slots (coexists with ZSA Oryx / Keymapp).
 #define JUKEBOX_HID_MAGIC_0    0xAE
 #define JUKEBOX_HID_MAGIC_1    0x56
-#define JUKEBOX_PROTOCOL_VER   2
+#define JUKEBOX_PROTOCOL_VER   3
 #define JUKEBOX_MAX_NOTES      512
 #define JUKEBOX_RAW_EPSIZE     32
-#define JUKEBOX_SLOT_COUNT     4
+#define JUKEBOX_SLOT_COUNT     10
+#define JUKEBOX_FLASH_PAGES    ((JUKEBOX_SLOT_COUNT + 1UL) / 2UL)
 #define JUKEBOX_SLOT_MAX_NOTES 252
 #define JUKEBOX_SLOT_MAGIC     0x534E4731UL  // "SNG1" (saved song)
 #define JUKEBOX_EMPTY_MAGIC    0x534E4730UL  // "SNG0" (formatted empty slot)
@@ -117,7 +124,7 @@ static uint16_t jukebox_flash_kb(void) {
 }
 
 static uint32_t jukebox_storage_base(void) {
-  return 0x08000000UL + ((uint32_t)jukebox_flash_kb() * 1024UL) - (2UL * JUKEBOX_FLASH_PAGE_SZ);
+  return 0x08000000UL + ((uint32_t)jukebox_flash_kb() * 1024UL) - (JUKEBOX_FLASH_PAGES * JUKEBOX_FLASH_PAGE_SZ);
 }
 
 static const jukebox_flash_slot_t *jukebox_get_slot(uint8_t slot_idx) {
@@ -133,11 +140,11 @@ static bool jukebox_slot_is_valid(uint8_t slot_idx) {
   return s != NULL && s->magic == JUKEBOX_SLOT_MAGIC && s->note_count > 0 && s->note_count <= JUKEBOX_SLOT_MAX_NOTES;
 }
 
-static uint8_t jukebox_slot_mask(void) {
-  uint8_t mask = 0;
+static uint16_t jukebox_slot_mask(void) {
+  uint16_t mask = 0;
   for (uint8_t i = 0; i < JUKEBOX_SLOT_COUNT; i++) {
     if (jukebox_slot_is_valid(i)) {
-      mask |= (uint8_t)(1U << i);
+      mask |= (uint16_t)(1U << i);
     }
   }
   return mask;
@@ -298,6 +305,7 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
       uint8_t  resp[JUKEBOX_RAW_EPSIZE] = {0};
       uint16_t cur_len                  = jukebox_buf_len;
       uint16_t fkb                      = jukebox_flash_kb();
+      uint16_t mask                     = jukebox_slot_mask();
       resp[0]  = JUKEBOX_HID_MAGIC_0;
       resp[1]  = JUKEBOX_HID_MAGIC_1;
       resp[2]  = 0x81;
@@ -307,10 +315,12 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
       resp[6]  = (uint8_t)((cur_len >> 8) & 0xFF);
       resp[7]  = (uint8_t)(JUKEBOX_MAX_NOTES & 0xFF);
       resp[8]  = (uint8_t)((JUKEBOX_MAX_NOTES >> 8) & 0xFF);
-      resp[9]  = jukebox_slot_mask();
+      resp[9]  = JUKEBOX_SLOT_COUNT;
       resp[10] = (uint8_t)(fkb & 0xFF);
       resp[11] = (uint8_t)((fkb >> 8) & 0xFF);
       resp[12] = JUKEBOX_SLOT_MAX_NOTES;
+      resp[13] = (uint8_t)(mask & 0xFF);
+      resp[14] = (uint8_t)((mask >> 8) & 0xFF);
       raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
       break;
     }
@@ -447,6 +457,7 @@ void housekeeping_task_user(void) {
         bool    ok       = jukebox_write_slot_flash(slot_idx, is_clear, jukebox_pending_tempo, jukebox_pending_loop, jukebox_pending_title);
         uint8_t resp[JUKEBOX_RAW_EPSIZE] = {0};
         uint16_t saved_len = (!is_clear && ok && jukebox_slot_is_valid(slot_idx)) ? jukebox_get_slot(slot_idx)->note_count : 0;
+        uint16_t mask      = jukebox_slot_mask();
         resp[0] = JUKEBOX_HID_MAGIC_0;
         resp[1] = JUKEBOX_HID_MAGIC_1;
         resp[2] = 0x87;
@@ -454,7 +465,8 @@ void housekeeping_task_user(void) {
         resp[4] = slot_idx;
         resp[5] = (uint8_t)(saved_len & 0xFF);
         resp[6] = (uint8_t)((saved_len >> 8) & 0xFF);
-        resp[7] = jukebox_slot_mask();
+        resp[7] = (uint8_t)(mask & 0xFF);
+        resp[8] = (uint8_t)((mask >> 8) & 0xFF);
         raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
         break;
       }
@@ -484,7 +496,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     KC_SPACE,       KC_BSPC,        KC_DELETE,                      MO(1),          KC_BSPC,        KC_ENTER
   ),
   [1] = LAYOUT_moonlander(
-    KC_NO,          PLAY_SLOT_1,    PLAY_SLOT_2,    PLAY_SLOT_3,    PLAY_SLOT_4,    KC_NO,          KC_NO,                                          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          PLAY_EVANGELION,
+    KC_NO,          PLAY_SLOT_1,    PLAY_SLOT_2,    PLAY_SLOT_3,    PLAY_SLOT_4,    PLAY_SLOT_5,    KC_NO,                                          KC_NO,          PLAY_SLOT_6,    PLAY_SLOT_7,    PLAY_SLOT_8,    PLAY_SLOT_9,    PLAY_SLOT_10,   PLAY_EVANGELION,
     KC_NO,          KC_NO,          KC_MS_UP,       KC_NO,          KC_NO,          KC_NO,          KC_NO,                                          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          
     KC_NO,          KC_MS_LEFT,     KC_MS_DOWN,     KC_MS_RIGHT,    KC_NO,          KC_NO,          KC_NO,                                                                          KC_NO,          KC_NO,          KC_MS_WH_UP,    KC_NO,          KC_NO,          KC_NO,          KC_NO,          
     KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,          KC_NO,                                          KC_MS_WH_LEFT,  KC_MS_WH_DOWN,  KC_MS_WH_RIGHT, KC_NO,          KC_NO,          KC_NO,          
@@ -587,7 +599,10 @@ bool rgb_matrix_indicators_user(void) {
         break;
       case 1: {
         set_layer_color(1);
-        static const uint8_t slot_leds[JUKEBOX_SLOT_COUNT] = {5, 10, 15, 20};
+        static const uint8_t slot_leds[JUKEBOX_SLOT_COUNT] = {
+          5, 10, 15, 20, 25,
+          61, 56, 51, 46, 41
+        };
         for (uint8_t s = 0; s < JUKEBOX_SLOT_COUNT; s++) {
           HSV hsv = jukebox_slot_is_valid(s) ? (HSV){.h = 88, .s = 255, .v = 230} : (HSV){.h = 205, .s = 255, .v = 95};
           RGB rgb = hsv_to_rgb_with_value(hsv);
@@ -656,7 +671,7 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
         }
         return false;
 
-    case PLAY_SLOT_1 ... PLAY_SLOT_4:
+    case PLAY_SLOT_1 ... PLAY_SLOT_10:
         if (record->event.pressed) {
             uint8_t slot_idx = (uint8_t)(keycode - PLAY_SLOT_1);
             if ((audio_is_playing_melody() || jukebox_tone_active) && jukebox_active_slot == (int8_t)slot_idx) {
