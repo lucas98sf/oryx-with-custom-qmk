@@ -620,6 +620,9 @@
             Flash Label
             <input type="text" id="txtSlotTag" value="custom" maxlength="7" style="width:92px; font-family:var(--mono); padding:4px 7px;" title="Up to 7 ASCII characters saved in keyboard Flash" />
           </label>
+          <button id="btnExportSlots" class="sm" type="button" disabled title="Export all saved keyboard slots to a .json backup file">Export Backup</button>
+          <button id="btnImportSlots" class="sm" type="button" disabled title="Restore saved slots from a .json backup file onto your keyboard">Import Backup</button>
+          <input type="file" id="slotsImportInput" accept=".json,application/json" style="display:none;" />
           <span id="flashInfoBadge" class="badge">Hold MO(1) + press 1..9, 0 (Stop: top-right Bspc)</span>
         </div>
       </h2>
@@ -658,7 +661,7 @@
 (() => {
   "use strict";
 
-  // --- Constants: ZSA Moonlander Raw HID + Jukebox v4 wire protocol ---
+  // --- Constants: ZSA Moonlander Raw HID + Jukebox v5 wire protocol ---
   const ZSA_VID = 0x3297;
   const RAW_USAGE_PAGE = 0xFF60;
   const RAW_USAGE_ID = 0x61;
@@ -677,6 +680,7 @@
   const CMD_SLOT_CLEAR = 0x09;
   const CMD_SLOT_INFO  = 0x0A;
   const CMD_SLOT_SWAP  = 0x0B;
+  const CMD_SLOT_READ  = 0x0C;
 
   const MAX_SLOTS_UI = 10;
   const SLOT_MAX_NOTES_DEFAULT = 252;
@@ -1485,6 +1489,11 @@
   let slotsState = Array.from({ length: MAX_SLOTS_UI }, (_, i) => ({
     index: i, valid: false, noteCount: 0, bpm: 120, loop: false, title: ""
   }));
+  let pingRetryTimer = null;
+  let pingTimeoutTimer = null;
+  let pendingSlotRead = null;
+  let pendingSlotSaveAck = null;
+  let slotsBusy = false;
 
   let audioCtx = null;
   let activeOsc = null;
@@ -1563,6 +1572,9 @@
   const btnDownloadCroppedMid = el("btnDownloadCroppedMid");
   const rngVolume = el("rngVolume");
   const txtSlotTag = el("txtSlotTag");
+  const btnExportSlots = el("btnExportSlots");
+  const btnImportSlots = el("btnImportSlots");
+  const slotsImportInput = el("slotsImportInput");
   const flashInfoBadge = el("flashInfoBadge");
   const swapBanner = el("swapBanner");
   const swapBannerText = el("swapBannerText");
@@ -1594,10 +1606,11 @@
     const hasHid = Boolean(hidDevice && hidDevice.opened);
     const supportsSlots = firmwareProtocolVer >= 2;
     const supportsSwap = firmwareProtocolVer >= 4;
+    const supportsRead = firmwareProtocolVer >= 5;
     const hasSlotNotes = slotQmk.notes.length > 0;
     const countToRender = supportsSlots ? activeSlotCount : MAX_SLOTS_UI;
 
-    if (swapSourceSlot !== null && (!hasHid || !supportsSwap || swapSourceSlot >= countToRender)) {
+    if (swapSourceSlot !== null && (!hasHid || !supportsSwap || slotsBusy || swapSourceSlot >= countToRender)) {
       swapSourceSlot = null;
     }
 
@@ -1618,7 +1631,7 @@
       const isSwapSrc = swapSourceSlot === i;
       card.className = "slot-card" + (s.valid ? " populated" : "") + (isSwapSrc ? " swap-source" : "");
       card.dataset.slot = String(i);
-      if (hasHid && supportsSwap && s.valid) {
+      if (hasHid && supportsSwap && !slotsBusy && s.valid) {
         card.setAttribute("draggable", "true");
       }
 
@@ -1635,12 +1648,12 @@
         }
       } else {
         actionsHtml = `
-          <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasSlotNotes) ? "disabled" : ""}>
+          <button class="sm green" data-action="save" data-slot="${i}" ${!(hasHid && supportsSlots && hasSlotNotes && !slotsBusy) ? "disabled" : ""}>
             ${s.valid ? "Overwrite" : "Save"}
           </button>
-          <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Play</button>
-          <button class="sm" data-action="swap-start" data-slot="${i}" ${!(hasHid && supportsSwap) ? "disabled" : ""} title="${supportsSwap ? "Swap this slot with another slot" : "Flash v4 firmware to enable slot swapping"}">Swap</button>
-          <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid) ? "disabled" : ""}>Clear</button>
+          <button class="sm primary" data-action="play" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid && !slotsBusy) ? "disabled" : ""}>Play</button>
+          <button class="sm" data-action="swap-start" data-slot="${i}" ${!(hasHid && supportsSwap && !slotsBusy) ? "disabled" : ""} title="${supportsSwap ? "Swap this slot with another slot" : "Flash v4+ firmware to enable slot swapping"}">Swap</button>
+          <button class="sm danger" data-action="clear" data-slot="${i}" ${!(hasHid && supportsSlots && s.valid && !slotsBusy) ? "disabled" : ""}>Clear</button>
         `;
       }
 
@@ -1655,13 +1668,24 @@
       slotsGrid.appendChild(card);
     }
 
+    const used = slotsState.slice(0, activeSlotCount).filter((s) => s.valid).length;
+    btnExportSlots.disabled = !(hasHid && supportsRead && used > 0 && !slotsBusy);
+    btnExportSlots.title = (hasHid && !supportsRead)
+      ? "Flash v5 firmware to export saved slots from your keyboard"
+      : (used === 0 ? "Save at least one slot before exporting" : "Export all saved keyboard slots to a .json backup file");
+    btnImportSlots.disabled = !(hasHid && supportsSlots && !slotsBusy);
+    btnImportSlots.title = (hasHid && !supportsSlots)
+      ? "Flash v2+ firmware to import saved slots"
+      : "Restore saved slots from a .json backup file onto your keyboard";
+
     if (hasHid && firmwareProtocolVer === 1) {
       flashInfoBadge.textContent = "Firmware v1 — flash updated firmware for persistent MO(1) + 1..0 slots";
       flashInfoBadge.className = "badge warn";
     } else if (hasHid && firmwareProtocolVer >= 2) {
-      const used = slotsState.slice(0, activeSlotCount).filter((s) => s.valid).length;
-      const swapHint = supportsSwap ? "" : " · flash v4 for swap";
-      flashInfoBadge.textContent = `${used}/${activeSlotCount} saved (${slotMaxNotes} notes max${swapHint})`;
+      const verHint = !supportsSwap
+        ? " · flash v5 for swap & export"
+        : (!supportsRead ? " · flash v5 for JSON export" : "");
+      flashInfoBadge.textContent = `${used}/${activeSlotCount} saved (${slotMaxNotes} notes max${verHint})`;
       flashInfoBadge.className = "badge ok";
     } else {
       flashInfoBadge.textContent = "Hold MO(1) + press 1..9, 0 (Stop: top-right Bspc)";
@@ -1700,7 +1724,7 @@
 
   slotsGrid.addEventListener("dragstart", (e) => {
     const card = e.target.closest(".slot-card[data-slot]");
-    if (!card || firmwareProtocolVer < 4) return;
+    if (!card || firmwareProtocolVer < 4 || slotsBusy) return;
     dragSourceSlot = parseInt(card.dataset.slot, 10);
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", String(dragSourceSlot));
@@ -1772,15 +1796,55 @@
     }
   }
 
-  function setHidConnected(dev, infoText) {
+  function clearPingTimers() {
+    if (pingRetryTimer) { clearTimeout(pingRetryTimer); pingRetryTimer = null; }
+    if (pingTimeoutTimer) { clearTimeout(pingTimeoutTimer); pingTimeoutTimer = null; }
+  }
+
+  function clearPendingHidOps(reason = "Keyboard disconnected") {
+    if (pendingSlotRead) {
+      const req = pendingSlotRead;
+      pendingSlotRead = null;
+      clearTimeout(req.timer);
+      req.reject(new Error(reason));
+    }
+    if (pendingSlotSaveAck) {
+      const req = pendingSlotSaveAck;
+      pendingSlotSaveAck = null;
+      clearTimeout(req.timer);
+      req.reject(new Error(reason));
+    }
+  }
+
+  function startPingWatchdog(dev) {
+    clearPingTimers();
+    pingRetryTimer = setTimeout(() => {
+      if (hidDevice === dev && dev.opened && firmwareProtocolVer === 0) {
+        sendHidPacket(CMD_PING);
+      }
+    }, 700);
+    pingTimeoutTimer = setTimeout(() => {
+      if (hidDevice === dev && dev.opened && firmwareProtocolVer === 0) {
+        hidStatus.textContent = "No Jukebox reply (stock firmware or busy HID)";
+        hidStatus.className = "badge warn";
+        btnConnect.textContent = "Reconnect Moonlander";
+        modeReadout.textContent = "USB HID opened, but firmware did not answer ping. Hold MO(1): if 1..0 aren't purple/green, stock Oryx firmware is flashed. Otherwise close Oryx Live Training / Keymapp and click Reconnect.";
+      }
+    }, 2600);
+  }
+
+  function setHidConnected(dev, infoText, badgeClass = "ok") {
     hidDevice = dev;
     if (dev && dev.opened) {
       hidStatus.textContent = infoText || `Connected: ${dev.productName || "Moonlander"}`;
-      hidStatus.className = "badge ok";
-      btnConnect.textContent = "Reconnect / Refresh";
+      hidStatus.className = `badge ${badgeClass}`;
+      btnConnect.textContent = firmwareProtocolVer > 0 ? "Reconnect / Refresh" : "Reconnect Moonlander";
     } else {
+      clearPingTimers();
+      clearPendingHidOps("Keyboard disconnected");
       firmwareProtocolVer = 0;
       activeSlotCount = MAX_SLOTS_UI;
+      slotsBusy = false;
       hidStatus.textContent = "Keyboard: Disconnected";
       hidStatus.className = "badge warn";
       btnConnect.textContent = "Connect Moonlander (WebHID)";
@@ -1790,28 +1854,30 @@
 
   async function attachHidDevice(dev) {
     if (!dev.opened) await dev.open();
+    firmwareProtocolVer = 0;
     dev.oninputreport = (ev) => {
       const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
       if (data.length < 4 || data[0] !== MAGIC_0 || data[1] !== MAGIC_1) return;
 
       if (data[2] === 0x81 && data.length >= 9) {
+        clearPingTimers();
         firmwareProtocolVer = data[3];
         const maxNotes = data[7] | (data[8] << 8);
         if (firmwareProtocolVer >= 3 && data.length >= 15) {
           activeSlotCount = Math.min(MAX_SLOTS_UI, data[9] || 10);
           const flashKb = data[10] | (data[11] << 8);
           slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
-          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, ${activeSlotCount} Slots)`);
+          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, ${activeSlotCount} Slots)`, "ok");
           refreshAllSlotsInfo();
         } else if (firmwareProtocolVer === 2 && data.length >= 13) {
           activeSlotCount = 4;
           const flashKb = data[10] | (data[11] << 8);
           slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
-          setHidConnected(dev, `Moonlander Ready (v2, ${flashKb}KB Flash, 4 Slots)`);
+          setHidConnected(dev, `Moonlander Ready (v2, ${flashKb}KB Flash, 4 Slots)`, "ok");
           refreshAllSlotsInfo();
         } else {
           activeSlotCount = 0;
-          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${maxNotes}-note RAM)`);
+          setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${maxNotes}-note RAM)`, "ok");
         }
       } else if (data[2] === 0x8A && data.length >= 17) {
         const sIdx = data[3];
@@ -1831,6 +1897,13 @@
         const ok = data[3] === 0;
         const sIdx = data[4];
         const savedNotes = data[5] | (data[6] << 8);
+        if (pendingSlotSaveAck && pendingSlotSaveAck.slotIdx === sIdx) {
+          const req = pendingSlotSaveAck;
+          pendingSlotSaveAck = null;
+          clearTimeout(req.timer);
+          req.resolve({ ok, slotIdx: sIdx, savedNotes });
+          return;
+        }
         const keyLbl = slotKeyLabel(sIdx);
         if (ok) {
           modeReadout.textContent = savedNotes > 0
@@ -1848,18 +1921,42 @@
           ? `Swapped Slot ${slotA + 1} (MO(1)+${slotKeyLabel(slotA)}) \u2194 Slot ${slotB + 1} (MO(1)+${slotKeyLabel(slotB)}).`
           : `Failed to swap Slot ${slotA + 1} and Slot ${slotB + 1}.`;
         refreshAllSlotsInfo();
+      } else if (data[2] === 0x8C && data.length >= 8) {
+        const sIdx = data[3];
+        const startIdx = data[4] | (data[5] << 8);
+        const count = Math.min(6, data[6]);
+        const valid = data[7] === 1;
+        const notes = [];
+        for (let k = 0; k < count; k++) {
+          const off = 8 + k * 4;
+          if (off + 3 >= data.length) break;
+          const freqX10 = data[off] | (data[off + 1] << 8);
+          const units = data[off + 2] | (data[off + 3] << 8);
+          notes.push([freqX10, units]);
+        }
+        if (pendingSlotRead && pendingSlotRead.slotIdx === sIdx && pendingSlotRead.startIdx === startIdx) {
+          const req = pendingSlotRead;
+          pendingSlotRead = null;
+          clearTimeout(req.timer);
+          req.resolve({ valid, notes });
+        }
       }
     };
-    setHidConnected(dev, `Connected: ${dev.productName || "ZSA Keyboard"} (pinging...)`);
-    await sendHidPacket(CMD_PING);
+    setHidConnected(dev, `Connected: ${dev.productName || "ZSA Keyboard"} (pinging...)`, "warn");
+    const sent = await sendHidPacket(CMD_PING);
+    if (sent) startPingWatchdog(dev);
   }
 
   btnConnect.addEventListener("click", async () => {
     if (!("hid" in navigator)) return;
     try {
-      if (hidDevice && hidDevice.opened) {
+      if (hidDevice && hidDevice.opened && firmwareProtocolVer > 0) {
         await sendHidPacket(CMD_PING);
         return;
+      }
+      if (hidDevice && hidDevice.opened) {
+        try { await hidDevice.close(); } catch (_) {}
+        setHidConnected(null);
       }
       const devices = await navigator.hid.requestDevice({
         filters: [
@@ -1876,7 +1973,7 @@
   if ("hid" in navigator) {
     navigator.hid.getDevices().then((devs) => {
       const match = devs.find((d) => d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID));
-      if (match) attachHidDevice(match).catch(() => {});
+      if (match) attachHidDevice(match).catch((err) => console.warn("WebHID auto-connect failed:", err));
     });
     navigator.hid.addEventListener("disconnect", (e) => {
       if (e.device === hidDevice) setHidConnected(null);
@@ -2061,7 +2158,7 @@
   }
 
   async function saveCurrentSongToSlot(slotIdx) {
-    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || !slotQmk.notes.length) return;
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy || !slotQmk.notes.length) return;
     await stopPlayback(true);
     const notes = slotQmk.notes.slice(0, slotMaxNotes);
     while (notes.length > 0 && notes[notes.length - 1].isRest) notes.pop();
@@ -2085,7 +2182,7 @@
   }
 
   async function swapSlots(slotA, slotB) {
-    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 4) return;
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 4 || slotsBusy) return;
     if (slotA === slotB || slotA < 0 || slotB < 0 || slotA >= activeSlotCount || slotB >= activeSlotCount) return;
     await stopPlayback(false);
     modeReadout.textContent = `Swapping Slot ${slotA + 1} \u2194 Slot ${slotB + 1} in Flash...`;
@@ -2093,7 +2190,7 @@
   }
 
   async function playSavedSlot(slotIdx) {
-    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
     await stopPlayback(false);
     await sendHidPacket(CMD_SLOT_PLAY, [slotIdx & 0xFF]);
     playbackState.active = true;
@@ -2107,10 +2204,214 @@
   }
 
   async function clearSavedSlot(slotIdx) {
-    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
     await stopPlayback(false);
     modeReadout.textContent = `Clearing Slot ${slotIdx + 1}...`;
     await sendHidPacket(CMD_SLOT_CLEAR, [slotIdx & 0xFF]);
+  }
+
+  async function readSlotChunk(slotIdx, startIdx, timeoutMs = 1500) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const replyPromise = new Promise((resolve, reject) => {
+          clearPendingHidOps("Superseded HID read");
+          const timer = setTimeout(() => {
+            if (pendingSlotRead && pendingSlotRead.slotIdx === slotIdx && pendingSlotRead.startIdx === startIdx) {
+              pendingSlotRead = null;
+            }
+            reject(new Error(`Timed out reading Slot ${slotIdx + 1} @ note ${startIdx}`));
+          }, timeoutMs);
+          pendingSlotRead = { slotIdx, startIdx, resolve, reject, timer };
+        });
+        replyPromise.catch(() => {});
+        const sent = await sendHidPacket(CMD_SLOT_READ, [
+          slotIdx & 0xFF,
+          startIdx & 0xFF,
+          (startIdx >> 8) & 0xFF
+        ]);
+        if (!sent) {
+          clearPendingHidOps("Failed to send slot read request");
+          throw new Error("Failed to send slot read request");
+        }
+        return await replyPromise;
+      } catch (err) {
+        if (attempt === 2 || !hidDevice || !hidDevice.opened) throw err;
+      }
+    }
+    throw new Error(`Failed reading Slot ${slotIdx + 1}`);
+  }
+
+  function waitForSlotSaveAck(slotIdx, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+      clearPendingHidOps("Superseded HID save");
+      const timer = setTimeout(() => {
+        if (pendingSlotSaveAck && pendingSlotSaveAck.slotIdx === slotIdx) {
+          pendingSlotSaveAck = null;
+        }
+        reject(new Error(`Timed out waiting for Flash save on Slot ${slotIdx + 1}`));
+      }, timeoutMs);
+      pendingSlotSaveAck = { slotIdx, resolve, reject, timer };
+    });
+  }
+
+  async function exportAllSlotsJson() {
+    if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 5 || slotsBusy) return;
+    const saved = slotsState.slice(0, activeSlotCount).filter((s) => s.valid);
+    if (!saved.length) {
+      modeReadout.textContent = "No saved slots to export.";
+      return;
+    }
+
+    slotsBusy = true;
+    updateButtons();
+    try {
+      const exported = [];
+      let totalNotes = 0;
+      for (let idx = 0; idx < saved.length; idx++) {
+        const s = saved[idx];
+        modeReadout.textContent = `Exporting Slot ${s.index + 1} (${idx + 1}/${saved.length}): "${s.title || `slot_${s.index + 1}`}"...`;
+        const notes = [];
+        let cursor = 0;
+        while (cursor < s.noteCount) {
+          const chunk = await readSlotChunk(s.index, cursor);
+          if (!chunk.valid || !chunk.notes.length) break;
+          for (const pair of chunk.notes) {
+            if (notes.length < s.noteCount) notes.push(pair);
+          }
+          cursor += chunk.notes.length;
+        }
+        if (notes.length !== s.noteCount) {
+          throw new Error(`Incomplete read on Slot ${s.index + 1} (got ${notes.length}/${s.noteCount} notes).`);
+        }
+        totalNotes += notes.length;
+        exported.push({
+          slot: s.index,
+          title: s.title || `slot_${s.index + 1}`,
+          bpm: s.bpm,
+          loop: Boolean(s.loop),
+          notes
+        });
+      }
+
+      const payload = {
+        format: "moonlander-jukebox-slots",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        slotCount: activeSlotCount,
+        slots: exported
+      };
+      const stamp = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `moonlander-jukebox-slots-${stamp}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      modeReadout.textContent = `Exported ${exported.length} slot(s) (${totalNotes} notes total) to moonlander-jukebox-slots-${stamp}.json.`;
+    } catch (err) {
+      modeReadout.textContent = `Export failed: ${err.message}`;
+    } finally {
+      slotsBusy = false;
+      updateButtons();
+    }
+  }
+
+  async function importSlotsFromJson(file) {
+    if (!file || !hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch (_) {
+      modeReadout.textContent = "Import failed: invalid JSON file.";
+      return;
+    }
+
+    const rawSlots = Array.isArray(parsed?.slots) ? parsed.slots : null;
+    if (!rawSlots) {
+      modeReadout.textContent = "Import failed: missing 'slots' array in backup JSON.";
+      return;
+    }
+
+    const bySlot = new Map();
+    let truncatedCount = 0;
+    for (const entry of rawSlots) {
+      const slotIdx = Number(entry?.slot);
+      if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= activeSlotCount) continue;
+      if (!Array.isArray(entry?.notes) || entry.notes.length === 0) continue;
+      const notes = [];
+      for (const item of entry.notes) {
+        if (!Array.isArray(item) || item.length < 2) continue;
+        const fx = Math.max(0, Math.min(65535, Math.round(Number(item[0]) || 0)));
+        const units = Math.max(1, Math.min(65535, Math.round(Number(item[1]) || 1)));
+        notes.push({ freqX10: fx, units });
+      }
+      if (!notes.length) continue;
+      if (notes.length > slotMaxNotes) {
+        notes.length = slotMaxNotes;
+        truncatedCount++;
+      }
+      const bpm = Math.max(20, Math.min(255, Math.round(Number(entry.bpm) || 120)));
+      const loop = Boolean(entry.loop);
+      const rawTitle = typeof entry.title === "string" ? entry.title.trim() : "";
+      const title = rawTitle.replace(/[^\x20-\x7E]/g, "").slice(0, 7) || `slot_${slotIdx + 1}`;
+      bySlot.set(slotIdx, { slotIdx, title, bpm, loop, notes });
+    }
+
+    const toWrite = Array.from(bySlot.values()).sort((a, b) => a.slotIdx - b.slotIdx);
+    if (!toWrite.length) {
+      modeReadout.textContent = `Import failed: no valid slots (0–${activeSlotCount - 1}) found in backup.`;
+      return;
+    }
+
+    const overwriting = toWrite.filter((w) => slotsState[w.slotIdx]?.valid).map((w) => w.slotIdx + 1);
+    const slotList = toWrite.map((w) => `Slot ${w.slotIdx + 1} ("${w.title}", ${w.notes.length} notes)`).join("\n  ");
+    const warnLine = overwriting.length ? `\n\nWill overwrite currently saved slot(s): ${overwriting.join(", ")}.` : "";
+    const truncLine = truncatedCount ? `\n(${truncatedCount} slot(s) trimmed to ${slotMaxNotes} notes.)` : "";
+    if (!window.confirm(`Restore ${toWrite.length} slot(s) to Moonlander Flash?\n  ${slotList}${warnLine}${truncLine}\n\nUnlisted slots will stay untouched.`)) {
+      return;
+    }
+
+    slotsBusy = true;
+    updateButtons();
+    try {
+      await stopPlayback(true);
+      let okCount = 0;
+      const failed = [];
+      for (let i = 0; i < toWrite.length; i++) {
+        const w = toWrite[i];
+        modeReadout.textContent = `Restoring Slot ${w.slotIdx + 1} (${i + 1}/${toWrite.length}): "${w.title}" (${w.notes.length} notes)...`;
+        const uploaded = await uploadNotesToRamBuffer(w.notes);
+        if (!uploaded) throw new Error(`USB upload interrupted on Slot ${w.slotIdx + 1}.`);
+        await new Promise((r) => setTimeout(r, 15));
+        const titleBytes = Array.from({ length: 8 }, (_, k) => (k < w.title.length ? w.title.charCodeAt(k) : 0));
+        const ackPromise = waitForSlotSaveAck(w.slotIdx);
+        ackPromise.catch(() => {});
+        const sent = await sendHidPacket(CMD_SLOT_SAVE, [
+          w.slotIdx & 0xFF,
+          w.bpm & 0xFF,
+          w.loop ? 1 : 0,
+          ...titleBytes
+        ]);
+        if (!sent) {
+          clearPendingHidOps(`Failed sending Flash save for Slot ${w.slotIdx + 1}.`);
+          throw new Error(`Failed sending Flash save for Slot ${w.slotIdx + 1}.`);
+        }
+        const ack = await ackPromise;
+        if (ack.ok) okCount++;
+        else failed.push(w.slotIdx + 1);
+      }
+      await refreshAllSlotsInfo();
+      modeReadout.textContent = failed.length
+        ? `Restored ${okCount}/${toWrite.length} slot(s); Flash write failed on slot(s): ${failed.join(", ")}.`
+        : `Restored ${okCount} slot(s) to Moonlander Flash!${truncatedCount ? ` (${truncatedCount} trimmed to ${slotMaxNotes} notes)` : ""}`;
+    } catch (err) {
+      modeReadout.textContent = `Import failed: ${err.message}`;
+      await refreshAllSlotsInfo();
+    } finally {
+      slotsBusy = false;
+      updateButtons();
+    }
   }
 
   // --- Visual Piano Roll + Interactive Crop Handles ---
@@ -2304,8 +2605,8 @@
     const hasNotes = currentQmk.notes.length > 0;
     const hasHid = Boolean(hidDevice && hidDevice.opened);
     btnPcPlay.disabled = !hasNotes;
-    btnUsbUpload.disabled = !(hasNotes && hasHid);
-    btnUsbStream.disabled = !(hasNotes && hasHid);
+    btnUsbUpload.disabled = !(hasNotes && hasHid && !slotsBusy);
+    btnUsbStream.disabled = !(hasNotes && hasHid && !slotsBusy);
     btnStop.disabled = !(playbackState.active || hasHid);
     btnDownloadCroppedMid.disabled = !hasNotes;
     btnCopyC.disabled = !hasNotes;
@@ -2696,6 +2997,16 @@
   btnUsbStream.addEventListener("click", () => startRealtimePlayback("usbStream", 0));
   btnUsbUpload.addEventListener("click", () => uploadAndPlayBuffer());
   btnStop.addEventListener("click", () => stopPlayback(true));
+
+  btnExportSlots.addEventListener("click", () => exportAllSlotsJson());
+  btnImportSlots.addEventListener("click", () => {
+    if (!btnImportSlots.disabled) slotsImportInput.click();
+  });
+  slotsImportInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    slotsImportInput.value = "";
+    if (file) await importSlotsFromJson(file);
+  });
 
   btnCopyC.addEventListener("click", async () => {
     await navigator.clipboard.writeText(cOutput.value);

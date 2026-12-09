@@ -21,6 +21,7 @@ Play `.mid` / `.midi` or `.mp3` / `.wav` / `.ogg` songs on your ZSA Moonlander's
 ## 4. Persistent Layer 1 Key Slots (`MO(1) + 1..9, 0`) & Stop Key
 - **Save:** Edit the 7-character **Flash Label** if desired and click **Save** (or **Overwrite**) on **Slot 1–10**.
 - **Swap / Reorder:** Drag any saved slot card onto another slot (or click **Swap** → **Swap Here**) to swap them directly in Moonlander Flash.
+- **Backup / Restore (`.json`):** Click **Export Backup** to read all saved slots straight from Moonlander Flash into a lossless `.json` file (requires v5 firmware), and **Import Backup** to restore them after any firmware flash or full chip erase.
 - **Play / Stop on Keyboard:**
   - Hold `MO(1)`: saved slots `1`–`9`, `0` glow **EVA green**, empty slots glow **purple**, and the dedicated **Stop** key (`MO(1) + top-right Backspace`) glows **soft red**.
   - Press `MO(1) + 1..9, 0` to play a slot (or press the same slot again to stop).

@@ -26,7 +26,7 @@ enum custom_keycodes {
 // USB Raw HID Jukebox protocol + STM32F303 persistent song slots (coexists with ZSA Oryx / Keymapp).
 #define JUKEBOX_HID_MAGIC_0    0xAE
 #define JUKEBOX_HID_MAGIC_1    0x56
-#define JUKEBOX_PROTOCOL_VER   4
+#define JUKEBOX_PROTOCOL_VER   5
 #define JUKEBOX_MAX_NOTES      512
 #define JUKEBOX_RAW_EPSIZE     32
 #define JUKEBOX_SLOT_COUNT     10
@@ -58,6 +58,7 @@ enum jukebox_hid_cmd {
   JUKEBOX_CMD_SLOT_CLEAR = 0x09,
   JUKEBOX_CMD_SLOT_INFO  = 0x0A,
   JUKEBOX_CMD_SLOT_SWAP  = 0x0B,
+  JUKEBOX_CMD_SLOT_READ  = 0x0C,
 };
 
 typedef struct {
@@ -384,6 +385,37 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
         resp[7] = s->tempo_bpm;
         resp[8] = s->loop;
         memcpy(&resp[9], s->title, 8);
+      }
+      raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
+      break;
+    }
+    case JUKEBOX_CMD_SLOT_READ: {
+      uint8_t  slot_idx                 = data[3];
+      uint16_t start_idx                = (length >= 6) ? ((uint16_t)data[4] | ((uint16_t)data[5] << 8)) : 0;
+      uint8_t  resp[JUKEBOX_RAW_EPSIZE] = {0};
+      resp[0] = JUKEBOX_HID_MAGIC_0;
+      resp[1] = JUKEBOX_HID_MAGIC_1;
+      resp[2] = 0x8C;
+      resp[3] = slot_idx;
+      resp[4] = (uint8_t)(start_idx & 0xFF);
+      resp[5] = (uint8_t)((start_idx >> 8) & 0xFF);
+      if (jukebox_slot_is_valid(slot_idx)) {
+        const jukebox_flash_slot_t *s = jukebox_get_slot(slot_idx);
+        resp[7] = 1;
+        if (start_idx < s->note_count) {
+          uint16_t avail = (uint16_t)(s->note_count - start_idx);
+          uint8_t  count = (avail > 6U) ? 6U : (uint8_t)avail;
+          resp[6] = count;
+          for (uint8_t i = 0; i < count; i++) {
+            uint8_t  off  = (uint8_t)(8U + i * 4U);
+            uint16_t fx   = s->notes[start_idx + i].freq_x10;
+            uint16_t dur  = s->notes[start_idx + i].dur_units;
+            resp[off]     = (uint8_t)(fx & 0xFF);
+            resp[off + 1] = (uint8_t)((fx >> 8) & 0xFF);
+            resp[off + 2] = (uint8_t)(dur & 0xFF);
+            resp[off + 3] = (uint8_t)((dur >> 8) & 0xFF);
+          }
+        }
       }
       raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
       break;
