@@ -2,11 +2,11 @@
 
 Play `.mid` / `.midi` or `.mp3` / `.wav` / `.ogg` songs on your ZSA Moonlander's speaker over USB Raw HID (without breaking ZSA Keymapp or Oryx Live Training), **crop songs visually**, save up to **10 songs permanently into internal STM32 Flash** on dedicated Layer 1 keys (`MO(1) + 1..9, 0`), **swap slots** via drag-and-drop or click, or export QMK `SONG(...)` C arrays.
 
-## 1. Launch the Jukebox on Your PC
-1. Double-click `jukebox\jukebox.cmd` (uses built-in Windows PowerShell — no Python, Node, or admin privileges required) to open `http://localhost:8765/`.
-   - **Chrome / Edge:** WebHID works out of the box.
-   - **Brave:** Enable WebHID once at `brave://settings/content/hidDevices`, then reload.
-2. Click **Connect Moonlander (WebHID)** and pick **Moonlander Mark I** (`Usage Page 0xFF60`, `Usage 0x61`).
+## 1. Launch the Jukebox (Web / Installable Desktop App)
+- **Hosted on GitHub Pages (recommended — no script to run):** Open `https://lucas98sf.github.io/oryx-with-custom-qmk/` in Chrome/Edge (or Brave with `brave://settings/content/hidDevices` enabled).
+  - Click the **Install** icon in Chrome/Edge's address bar (or menu → **Cast, save, and share → Install page as app**) to pin it as a standalone desktop app; it auto-updates on `git push` and works offline after the first load.
+- **Local fallback:** Double-click `jukebox\jukebox.cmd` (uses built-in Windows PowerShell — no Python, Node, or admin privileges required) to open `http://localhost:8765/`.
+- Click **Connect Moonlander (WebHID)** and pick **Moonlander Mark I** (`Usage Page 0xFF60`, `Usage 0x61`).
 
 ## 2. Converting `.mp3` / `.wav` -> `.mid`
 - Drop any `.mp3`, `.wav`, `.ogg`, or `.m4a` file onto the dropzone:
