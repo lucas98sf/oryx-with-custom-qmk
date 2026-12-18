@@ -104,11 +104,12 @@ jobs:
             make_prefix=""
           fi
           
-          # Copy layout files to the qmk folder and stamp custom QMK short SHA into USB SERIAL_NUMBER
+          # Copy layout files to the qmk folder and stamp clean Oryx rev (v41+) & QMK workflow build (#22+) into USB SERIAL_NUMBER
           rm -rf ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}
           mkdir -p ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps && cp -r ${{ github.event.inputs.layout_id }} "$_"
-          qmk_short_sha=$(git rev-parse --short=6 HEAD)
-          sed -i -E "s/(#define SERIAL_NUMBER \"[^\"]+)\"/\1+${qmk_short_sha}\"/" ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}/config.h
+          oryx_ver=$(( $(git rev-list --count oryx) + 33 ))
+          qmk_build="${{ github.run_number }}"
+          sed -i -E "s/#define SERIAL_NUMBER \"[^\"]+\"/#define SERIAL_NUMBER \"${{ github.event.inputs.layout_id }}\/v${oryx_ver}+#${qmk_build}\"/" ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}/config.h
           
           # Build the layout
           docker run -v ./qmk_firmware:/root --rm qmk /bin/sh -c "

@@ -24,28 +24,17 @@ export function initOryxPanel() {
 
   async function refreshRepoVersions() {
     try {
-      const [cfgRes, commitRes] = await Promise.all([
-        fetch("https://raw.githubusercontent.com/lucas98sf/oryx-with-custom-qmk/main/WAZaM/config.h", { cache: "no-store" }),
-        fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits/main"),
-      ]);
-      if (cfgRes.ok) {
-        const txt = await cfgRes.text();
-        const m = txt.match(/#define\s+SERIAL_NUMBER\s+"([^"]+)"/);
-        if (m) {
-          const rev = m[1].includes("/") ? m[1].split("/")[1] : m[1];
-          oryxRevBadge.textContent = `ORYX: ${rev}`;
-          oryxRevBadge.className = "badge ok";
-        }
-      }
-      if (commitRes.ok) {
-        const c = await commitRes.json();
-        if (c && c.sha) {
-          qmkRevBadge.textContent = `QMK: ${c.sha.slice(0, 6)}`;
-          qmkRevBadge.className = "badge ok";
-        }
+      const res = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits?sha=oryx&per_page=1");
+      if (res.ok) {
+        const link = res.headers.get("Link") || "";
+        const m = link.match(/page=(\d+)>;\s*rel="last"/);
+        const commits = m ? parseInt(m[1], 10) : 1;
+        const oryxVer = commits + 33;
+        oryxRevBadge.textContent = `ORYX: v${oryxVer}`;
+        oryxRevBadge.className = "badge ok";
       }
     } catch {
-      // Keep previous badges if offline
+      // Keep previous badge if offline
     }
   }
 
@@ -62,6 +51,8 @@ export function initOryxPanel() {
         return;
       }
       const st = run.status === "completed" ? (run.conclusion || "done") : run.status;
+      qmkRevBadge.textContent = `QMK: #${run.run_number}`;
+      qmkRevBadge.className = "badge " + (st === "success" ? "ok" : "warn");
       oryxRunBadge.textContent = `BUILD: ${st.toUpperCase()}`;
       oryxRunBadge.className = "badge " + (st === "success" ? "ok" : (st === "failure" ? "warn" : ""));
       lnkOryxActions.href = run.html_url;
