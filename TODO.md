@@ -32,3 +32,16 @@ Tracked future improvements for the **ZSA Moonlander Wireless Adapter (EVA-02)**
 - [ ] **Automated Oryx Polling (Optional):** Optional scheduled check or local watcher that checks `oryx.zsa.io/graphql` for a new `hashId` and prompts/triggers `fetch-and-build-layout.yml`.
 - [ ] **Direct DFU Flash from `serve.ps1`:** Optionally bundle `wally-cli` or `dfu-util` so clicking Flash in `jukebox.cmd` flashes the Moonlander directly without even opening Keymapp.
 - [ ] **Segmented NERV Range Sliders:** Upgrade range slider tracks with segmented EVA-style bar ticks.
+
+---
+
+## 4. Toolchain Exploration: Rust / Go on ESP32-S3
+
+- [ ] **Rust (`esp-hal` / `esp-idf-svc`):**
+  - **Pros:** Strong memory safety, Cargo package manager (`crates.io`) with clean dependency updates.
+  - **Trade-offs:** `esp-idf-svc` wraps ESP-IDF under the hood (so compile times include both ESP-IDF CMake and Cargo, often slower than pure C); bare-metal `esp-hal` (`no_std`) compiles fast, but USB Host HID + NimBLE HOGP + ESP-NOW maturity is still catching up to Espressif's official C components.
+- [ ] **Go (`TinyGo`):**
+  - **Pros:** Fast builds and simple concurrency model.
+  - **Trade-offs:** Limited ESP32-S3 peripheral coverage for simultaneous USB Host HID + NimBLE HID + ESP-NOW.
+- **Current Recommendation:** Keep **C + ESP-IDF v5.x** with `ccache` (~20s incremental builds) and **ESP Component Registry** (`idf_component.yml`), and revisit Rust (`esp-hal` / `embassy`) if USB Host HID + BLE HOGP crates mature.
+
