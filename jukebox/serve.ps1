@@ -179,11 +179,57 @@ try {
                     Join-Path $wirelessRoot "host\main\asuka_host_anim.h"
                 } elseif ($target -eq "dongle") {
                     Join-Path $wirelessRoot "dongle\main\asuka_dongle_anim.h"
-                } else { $null }
+                } elseif ($method -eq "POST" -and $reqPath -eq "/api/oryx/download-latest") {
+                try {
+                    $runId = (& gh run list -R lucas98sf/oryx-with-custom-qmk -w fetch-and-build-layout.yml -s success -L 1 --json databaseId --jq '.[0].databaseId' 2>&1).Trim()
+                    if (-not $runId -or $runId -notmatch '^\d+$') {
+                        Send-Json -Stream $stream -Obj @{ ok = $false; output = "No successful workflow run found yet." } -Status 404
+                    } else {
+                        $outDir = Join-Path $repoRoot "build\latest-firmware"
+                        if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                        $dlOut = (& gh run download $runId -R lucas98sf/oryx-with-custom-qmk -D $outDir 2>&1 | Out-String).Trim()
+                        $bin = Get-ChildItem -Path $outDir -Recurse -Filter "*.bin" | Select-Object -First 1
+                        $km = Join-Path $env:LOCALAPPDATA "Keymapp\keymapp.exe"
+                        if (Test-Path $km) { Start-Process $km | Out-Null }
+                        if ($bin) {
+                            Start-Process explorer.exe -ArgumentList "/select,`"$($bin.FullName)`"" | Out-Null
+                            Send-Json -Stream $stream -Obj @{ ok = $true; runId = $runId; binPath = $bin.FullName; output = "Downloaded $($bin.Name) (run #$runId) and launched Keymapp." }
+                        } else {
+                            Send-Json -Stream $stream -Obj @{ ok = $false; output = "Artifact downloaded ($outDir), but no .bin found.`n$dlOut" } -Status 500
+                        }
+                    }
+                } catch {
+                    Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
+                }
+            } else { $null }
 
                 if (-not $dest) {
                     Send-Json -Stream $stream -Obj @{ ok = $false; error = "Invalid target" } -Status 400
-                } else {
+                } elseif ($method -eq "POST" -and $reqPath -eq "/api/oryx/download-latest") {
+                try {
+                    $runId = (& gh run list -R lucas98sf/oryx-with-custom-qmk -w fetch-and-build-layout.yml -s success -L 1 --json databaseId --jq '.[0].databaseId' 2>&1).Trim()
+                    if (-not $runId -or $runId -notmatch '^\d+$') {
+                        Send-Json -Stream $stream -Obj @{ ok = $false; output = "No successful workflow run found yet." } -Status 404
+                    } else {
+                        $outDir = Join-Path $repoRoot "build\latest-firmware"
+                        if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                        $dlOut = (& gh run download $runId -R lucas98sf/oryx-with-custom-qmk -D $outDir 2>&1 | Out-String).Trim()
+                        $bin = Get-ChildItem -Path $outDir -Recurse -Filter "*.bin" | Select-Object -First 1
+                        $km = Join-Path $env:LOCALAPPDATA "Keymapp\keymapp.exe"
+                        if (Test-Path $km) { Start-Process $km | Out-Null }
+                        if ($bin) {
+                            Start-Process explorer.exe -ArgumentList "/select,`"$($bin.FullName)`"" | Out-Null
+                            Send-Json -Stream $stream -Obj @{ ok = $true; runId = $runId; binPath = $bin.FullName; output = "Downloaded $($bin.Name) (run #$runId) and launched Keymapp." }
+                        } else {
+                            Send-Json -Stream $stream -Obj @{ ok = $false; output = "Artifact downloaded ($outDir), but no .bin found.`n$dlOut" } -Status 500
+                        }
+                    }
+                } catch {
+                    Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
+                }
+            } else {
                     [System.IO.File]::WriteAllText($dest, [string]$payload.content, [System.Text.Encoding]::UTF8)
                     Send-Json -Stream $stream -Obj @{ ok = $true; path = $dest; bytes = ([string]$payload.content).Length }
                 }
@@ -204,6 +250,29 @@ try {
                     $out = ($proc.StandardOutput.ReadToEnd() + "`n" + $proc.StandardError.ReadToEnd()).Trim()
                     $proc.WaitForExit()
                     Send-Json -Stream $stream -Obj @{ ok = ($proc.ExitCode -eq 0); output = $out; url = "https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" } -Status ($(if ($proc.ExitCode -eq 0) { 200 } else { 500 }))
+                } catch {
+                    Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
+                }
+            } elseif ($method -eq "POST" -and $reqPath -eq "/api/oryx/download-latest") {
+                try {
+                    $runId = (& gh run list -R lucas98sf/oryx-with-custom-qmk -w fetch-and-build-layout.yml -s success -L 1 --json databaseId --jq '.[0].databaseId' 2>&1).Trim()
+                    if (-not $runId -or $runId -notmatch '^\d+$') {
+                        Send-Json -Stream $stream -Obj @{ ok = $false; output = "No successful workflow run found yet." } -Status 404
+                    } else {
+                        $outDir = Join-Path $repoRoot "build\latest-firmware"
+                        if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                        $dlOut = (& gh run download $runId -R lucas98sf/oryx-with-custom-qmk -D $outDir 2>&1 | Out-String).Trim()
+                        $bin = Get-ChildItem -Path $outDir -Recurse -Filter "*.bin" | Select-Object -First 1
+                        $km = Join-Path $env:LOCALAPPDATA "Keymapp\keymapp.exe"
+                        if (Test-Path $km) { Start-Process $km | Out-Null }
+                        if ($bin) {
+                            Start-Process explorer.exe -ArgumentList "/select,`"$($bin.FullName)`"" | Out-Null
+                            Send-Json -Stream $stream -Obj @{ ok = $true; runId = $runId; binPath = $bin.FullName; output = "Downloaded $($bin.Name) (run #$runId) and launched Keymapp." }
+                        } else {
+                            Send-Json -Stream $stream -Obj @{ ok = $false; output = "Artifact downloaded ($outDir), but no .bin found.`n$dlOut" } -Status 500
+                        }
+                    }
                 } catch {
                     Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
                 }
@@ -231,7 +300,30 @@ try {
                     }
                     $body = [System.IO.File]::ReadAllBytes($targetPath)
                     Send-HttpResponse -Stream $stream -StatusCode 200 -StatusText "OK" -ContentType $mime -Body $body
-                } else {
+                } elseif ($method -eq "POST" -and $reqPath -eq "/api/oryx/download-latest") {
+                try {
+                    $runId = (& gh run list -R lucas98sf/oryx-with-custom-qmk -w fetch-and-build-layout.yml -s success -L 1 --json databaseId --jq '.[0].databaseId' 2>&1).Trim()
+                    if (-not $runId -or $runId -notmatch '^\d+$') {
+                        Send-Json -Stream $stream -Obj @{ ok = $false; output = "No successful workflow run found yet." } -Status 404
+                    } else {
+                        $outDir = Join-Path $repoRoot "build\latest-firmware"
+                        if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                        $dlOut = (& gh run download $runId -R lucas98sf/oryx-with-custom-qmk -D $outDir 2>&1 | Out-String).Trim()
+                        $bin = Get-ChildItem -Path $outDir -Recurse -Filter "*.bin" | Select-Object -First 1
+                        $km = Join-Path $env:LOCALAPPDATA "Keymapp\keymapp.exe"
+                        if (Test-Path $km) { Start-Process $km | Out-Null }
+                        if ($bin) {
+                            Start-Process explorer.exe -ArgumentList "/select,`"$($bin.FullName)`"" | Out-Null
+                            Send-Json -Stream $stream -Obj @{ ok = $true; runId = $runId; binPath = $bin.FullName; output = "Downloaded $($bin.Name) (run #$runId) and launched Keymapp." }
+                        } else {
+                            Send-Json -Stream $stream -Obj @{ ok = $false; output = "Artifact downloaded ($outDir), but no .bin found.`n$dlOut" } -Status 500
+                        }
+                    }
+                } catch {
+                    Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
+                }
+            } else {
                     Send-HttpResponse -Stream $stream -StatusCode 404 -StatusText "Not Found" -ContentType "text/plain" -Body $null
                 }
             }

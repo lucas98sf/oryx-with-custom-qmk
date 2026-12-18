@@ -3,6 +3,7 @@ export function initOryxPanel() {
   const oryxRunBadge = document.getElementById("oryxRunBadge");
   const oryxBuildStatus = document.getElementById("oryxBuildStatus");
   const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
+  const btnDownloadAndKeymapp = document.getElementById("btnDownloadAndKeymapp");
   const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns");
   const lnkOryxActions = document.getElementById("lnkOryxActions");
   const oryxFrameWrap = document.getElementById("oryxFrameWrap");
@@ -58,6 +59,25 @@ export function initOryxPanel() {
   });
 
   btnRefreshOryxRuns.addEventListener("click", refreshOryxRuns);
+
+  btnDownloadAndKeymapp.addEventListener("click", async () => {
+    btnDownloadAndKeymapp.disabled = true;
+    oryxBuildStatus.textContent = "DOWNLOADING LATEST .BIN ARTIFACT & LAUNCHING KEYMAPP...";
+    try {
+      const r = await fetch("/api/oryx/download-latest", { method: "POST" });
+      const j = await r.json();
+      if (r.ok && j.ok) {
+        oryxBuildStatus.textContent = j.output;
+        btnDownloadAndKeymapp.disabled = false;
+        return;
+      }
+      oryxBuildStatus.textContent = "ERROR: " + (j.output || "Failed");
+    } catch {
+      window.open(lnkOryxActions.href || "https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml", "_blank", "noopener");
+      oryxBuildStatus.textContent = "RUN jukebox\\jukebox.cmd LOCALLY FOR 1-CLICK DOWNLOAD + KEYMAPP LAUNCH.";
+    }
+    btnDownloadAndKeymapp.disabled = false;
+  });
 
   return {
     onActivate() {
