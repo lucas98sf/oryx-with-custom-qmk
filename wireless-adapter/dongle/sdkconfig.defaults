@@ -11,5 +11,5 @@ CONFIG_FREERTOS_HZ=1000
 # Bluetooth not needed on PC Dongle
 CONFIG_BT_ENABLED=n
 
-# TinyUSB HID Device
-CONFIG_TINYUSB_HID_COUNT=1
+# TinyUSB HID Device (Interface 0 = Boot Keyboard, Interface 1 = Mouse)
+CONFIG_TINYUSB_HID_COUNT=2

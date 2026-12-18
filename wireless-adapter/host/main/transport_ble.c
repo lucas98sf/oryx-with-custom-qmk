@@ -19,10 +19,11 @@ void ble_store_config_init(void);
 
 static const char *TAG = "ble_hid";
 
-#define BLE_HID_REPORT_ID_KBD 1
+#define BLE_HID_REPORT_ID_KBD   1
+#define BLE_HID_REPORT_ID_MOUSE 2
 #define BLE_APPEARANCE_KEYBOARD 0x03C1
 
-/* Standard HID Keyboard Report Map (Report ID 1: 8-byte Input, 1-byte LED Output) */
+/* Composite HID Report Map: Report ID 1 = Keyboard (8B), Report ID 2 = Mouse (5B) */
 static const uint8_t s_kbd_report_map[] = {
     0x05, 0x01,       /* Usage Page (Generic Desktop) */
     0x09, 0x06,       /* Usage (Keyboard) */
@@ -56,6 +57,43 @@ static const uint8_t s_kbd_report_map[] = {
     0x19, 0x00,       /*   Usage Minimum (0) */
     0x29, 0x65,       /*   Usage Maximum (101) */
     0x81, 0x00,       /*   Input (Data, Array) - 6 keycodes */
+    0xC0,             /* End Collection */
+
+    /* Mouse (5 buttons + X + Y + Wheel + AC Pan) */
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x02,       /* Usage (Mouse) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, BLE_HID_REPORT_ID_MOUSE, /* Report ID (2) */
+    0x09, 0x01,       /*   Usage (Pointer) */
+    0xA1, 0x00,       /*   Collection (Physical) */
+    0x05, 0x09,       /*     Usage Page (Buttons) */
+    0x19, 0x01,       /*     Usage Minimum (1) */
+    0x29, 0x05,       /*     Usage Maximum (5) */
+    0x15, 0x00,       /*     Logical Minimum (0) */
+    0x25, 0x01,       /*     Logical Maximum (1) */
+    0x95, 0x05,       /*     Report Count (5) */
+    0x75, 0x01,       /*     Report Size (1) */
+    0x81, 0x02,       /*     Input (Data, Var, Abs) - Buttons */
+    0x95, 0x01,       /*     Report Count (1) */
+    0x75, 0x03,       /*     Report Size (3) */
+    0x81, 0x01,       /*     Input (Const) - Padding */
+    0x05, 0x01,       /*     Usage Page (Generic Desktop) */
+    0x09, 0x30,       /*     Usage (X) */
+    0x09, 0x31,       /*     Usage (Y) */
+    0x09, 0x38,       /*     Usage (Wheel) */
+    0x15, 0x81,       /*     Logical Minimum (-127) */
+    0x25, 0x7F,       /*     Logical Maximum (127) */
+    0x75, 0x08,       /*     Report Size (8) */
+    0x95, 0x03,       /*     Report Count (3) */
+    0x81, 0x06,       /*     Input (Data, Var, Rel) - X, Y, Wheel */
+    0x05, 0x0C,       /*     Usage Page (Consumer) */
+    0x0A, 0x38, 0x02, /*     Usage (AC Pan) */
+    0x15, 0x81,       /*     Logical Minimum (-127) */
+    0x25, 0x7F,       /*     Logical Maximum (127) */
+    0x75, 0x08,       /*     Report Size (8) */
+    0x95, 0x01,       /*     Report Count (1) */
+    0x81, 0x06,       /*     Input (Data, Var, Rel) - Pan */
+    0xC0,             /*   End Collection */
     0xC0              /* End Collection */
 };
 
@@ -292,4 +330,13 @@ esp_err_t transport_ble_send(const hid_kbd_report_t *report)
     }
     return esp_hidd_dev_input_set(
         s_hid_dev, 0, BLE_HID_REPORT_ID_KBD, (uint8_t *)report, sizeof(*report));
+}
+
+esp_err_t transport_ble_send_mouse(const wireless_mouse_report_t *report)
+{
+    if (!report || !s_hid_dev || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return esp_hidd_dev_input_set(
+        s_hid_dev, 0, BLE_HID_REPORT_ID_MOUSE, (uint8_t *)report, sizeof(*report));
 }

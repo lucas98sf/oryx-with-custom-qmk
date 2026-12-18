@@ -129,6 +129,23 @@ esp_err_t transport_espnow_send(const hid_kbd_report_t *report)
     return err;
 }
 
+esp_err_t transport_espnow_send_mouse(const wireless_mouse_report_t *report)
+{
+    if (!report) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    wireless_hid_packet_t pkt = {
+        .magic = WIRELESS_HID_MAGIC,
+        .version = WIRELESS_HID_PROTO_VER,
+        .type = WIRELESS_PKT_MOUSE_REPORT,
+        .seq = ++s_seq,
+    };
+    pkt.payload.mouse = *report;
+
+    return esp_now_send(s_peer_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
 esp_err_t transport_espnow_send_cmd(wireless_cmd_t cmd)
 {
     wireless_hid_packet_t pkt = {

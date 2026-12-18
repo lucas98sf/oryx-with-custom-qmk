@@ -56,12 +56,19 @@ static void espnow_recv_cb(const esp_now_recv_info_t *recv_info, const uint8_t *
 
     ensure_host_peer(recv_info->src_addr);
 
-    if (pkt->type == WIRELESS_PKT_KBD_REPORT && s_report_queue) {
-        hid_kbd_report_t report = pkt->payload.kbd;
-        if (xQueueSend(s_report_queue, &report, 0) != pdTRUE) {
-            hid_kbd_report_t dropped;
+    if ((pkt->type == WIRELESS_PKT_KBD_REPORT || pkt->type == WIRELESS_PKT_MOUSE_REPORT) && s_report_queue) {
+        hid_input_evt_t evt = {0};
+        if (pkt->type == WIRELESS_PKT_KBD_REPORT) {
+            evt.type = HID_EVT_KBD;
+            evt.kbd = pkt->payload.kbd;
+        } else {
+            evt.type = HID_EVT_MOUSE;
+            evt.mouse = pkt->payload.mouse;
+        }
+        if (xQueueSend(s_report_queue, &evt, 0) != pdTRUE) {
+            hid_input_evt_t dropped;
             xQueueReceive(s_report_queue, &dropped, 0);
-            xQueueSend(s_report_queue, &report, 0);
+            xQueueSend(s_report_queue, &evt, 0);
         }
     } else if (pkt->type == WIRELESS_PKT_CMD && s_cmd_cb) {
         s_cmd_cb((wireless_cmd_t)pkt->payload.cmd);

@@ -52,13 +52,43 @@ typedef struct __attribute__((packed)) {
 _Static_assert(sizeof(hid_kbd_report_t) == 8, "hid_kbd_report_t must be 8 bytes");
 
 /**
+ * Standard 5-byte USB HID Mouse Input Report (buttons, X, Y, vertical wheel, horizontal pan).
+ */
+typedef struct __attribute__((packed)) {
+    uint8_t buttons;     /* Bit 0: Left, 1: Right, 2: Middle, 3: Back, 4: Forward */
+    int8_t  x;           /* Relative X movement */
+    int8_t  y;           /* Relative Y movement */
+    int8_t  wheel;       /* Vertical scroll wheel */
+    int8_t  pan;         /* Horizontal scroll (AC Pan) */
+} wireless_mouse_report_t;
+
+_Static_assert(sizeof(wireless_mouse_report_t) == 5, "wireless_mouse_report_t must be 5 bytes");
+
+/**
+ * Unified local queue event for both Host and Dongle.
+ */
+typedef enum {
+    HID_EVT_KBD   = 1,
+    HID_EVT_MOUSE = 2,
+} hid_evt_type_t;
+
+typedef struct {
+    hid_evt_type_t type;
+    union {
+        hid_kbd_report_t        kbd;
+        wireless_mouse_report_t mouse;
+    };
+} hid_input_evt_t;
+
+/**
  * ESP-NOW packet types.
  */
 typedef enum {
-    WIRELESS_PKT_KBD_REPORT = 0x01,  /* Host -> Dongle: 8-byte keyboard report */
-    WIRELESS_PKT_LED_REPORT = 0x02,  /* Dongle -> Host: 1-byte LED bitmask (Num/Caps/Scroll) */
-    WIRELESS_PKT_HEARTBEAT  = 0x03,  /* Bidirectional keepalive */
-    WIRELESS_PKT_CMD        = 0x04,  /* Host -> Dongle: control command (e.g. LCD flip) */
+    WIRELESS_PKT_KBD_REPORT   = 0x01,  /* Host -> Dongle: 8-byte keyboard report */
+    WIRELESS_PKT_LED_REPORT   = 0x02,  /* Dongle -> Host: 1-byte LED bitmask (Num/Caps/Scroll) */
+    WIRELESS_PKT_HEARTBEAT    = 0x03,  /* Bidirectional keepalive */
+    WIRELESS_PKT_CMD          = 0x04,  /* Host -> Dongle: control command (e.g. LCD flip) */
+    WIRELESS_PKT_MOUSE_REPORT = 0x05,  /* Host -> Dongle: 5-byte mouse report */
 } wireless_pkt_type_t;
 
 typedef enum {
@@ -75,10 +105,11 @@ typedef struct __attribute__((packed)) {
     uint16_t seq;        /* Monotonic sequence number */
     uint8_t  reserved[2];
     union {
-        hid_kbd_report_t kbd;
-        uint8_t          leds; /* Bit 0: Num, Bit 1: Caps, Bit 2: Scroll */
-        uint8_t          cmd;  /* wireless_cmd_t */
-        uint8_t          raw[8];
+        hid_kbd_report_t        kbd;
+        wireless_mouse_report_t mouse;
+        uint8_t                 leds; /* Bit 0: Num, Bit 1: Caps, Bit 2: Scroll */
+        uint8_t                 cmd;  /* wireless_cmd_t */
+        uint8_t                 raw[8];
     } payload;
 } wireless_hid_packet_t;
 

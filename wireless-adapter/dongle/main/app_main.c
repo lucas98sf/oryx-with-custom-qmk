@@ -36,16 +36,21 @@ static void on_espnow_cmd(wireless_cmd_t cmd)
 static void hid_forward_task(void *arg)
 {
     (void)arg;
-    hid_kbd_report_t report;
+    hid_input_evt_t evt;
 
     while (1) {
-        if (xQueueReceive(s_report_queue, &report, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(s_report_queue, &evt, portMAX_DELAY) == pdTRUE) {
             s_last_rx_us = esp_timer_get_time();
-            esp_err_t err = usb_hid_device_send_kbd(&report);
+            esp_err_t err = (evt.type == HID_EVT_MOUSE)
+                                ? usb_hid_device_send_mouse(&evt.mouse)
+                                : usb_hid_device_send_kbd(&evt.kbd);
             if (err == ESP_ERR_TIMEOUT) {
-                /* Wait 1ms for USB IN endpoint to become ready and retry once */
                 vTaskDelay(pdMS_TO_TICKS(1));
-                (void)usb_hid_device_send_kbd(&report);
+                if (evt.type == HID_EVT_MOUSE) {
+                    (void)usb_hid_device_send_mouse(&evt.mouse);
+                } else {
+                    (void)usb_hid_device_send_kbd(&evt.kbd);
+                }
             }
         }
     }
@@ -95,8 +100,8 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    /* 2. Create report queue and start TinyUSB Boot Keyboard HID device */
-    s_report_queue = xQueueCreate(32, sizeof(hid_kbd_report_t));
+    /* 2. Create report queue and start TinyUSB Composite Keyboard + Mouse HID device */
+    s_report_queue = xQueueCreate(48, sizeof(hid_input_evt_t));
     ESP_ERROR_CHECK(s_report_queue ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(usb_hid_device_init(on_pc_led_update));
 

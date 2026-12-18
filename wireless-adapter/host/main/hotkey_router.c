@@ -21,9 +21,10 @@ static const char *TAG = "router";
 #define HID_KEY_0           0x27
 
 typedef struct {
-    QueueHandle_t    queue;
-    adapter_mode_t   mode;
-    router_send_fn_t send_fn;
+    QueueHandle_t          queue;
+    adapter_mode_t         mode;
+    router_send_fn_t       send_kbd_fn;
+    router_send_mouse_fn_t send_mouse_fn;
 } router_ctx_t;
 
 static router_ctx_t s_ctx;
@@ -70,24 +71,33 @@ static bool detect_mode_hotkey(const hid_kbd_report_t *r, adapter_mode_t *out_mo
 static void router_task(void *arg)
 {
     (void)arg;
-    hid_kbd_report_t report;
+    hid_input_evt_t evt;
     bool prev_rot_host = false;
     bool prev_rot_dongle = false;
     bool prev_eco = false;
 
     while (1) {
-        if (xQueueReceive(s_ctx.queue, &report, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(s_ctx.queue, &evt, portMAX_DELAY) != pdTRUE) {
             continue;
         }
 
+        if (evt.type == HID_EVT_MOUSE) {
+            if (s_ctx.send_mouse_fn) {
+                s_ctx.send_mouse_fn(&evt.mouse);
+            }
+            continue;
+        }
+
+        const hid_kbd_report_t *report = &evt.kbd;
+
         adapter_mode_t target_mode;
-        if (detect_mode_hotkey(&report, &target_mode)) {
+        if (detect_mode_hotkey(report, &target_mode)) {
             ESP_LOGI(TAG, "Hotkey detected -> mode %s", adapter_mode_name(target_mode));
 
             /* Send an all-zero release report before rebooting so no key sticks */
-            if (s_ctx.send_fn) {
+            if (s_ctx.send_kbd_fn) {
                 hid_kbd_report_t empty = {0};
-                s_ctx.send_fn(&empty);
+                s_ctx.send_kbd_fn(&empty);
             }
             lcd_ui_show_switching(target_mode);
             mode_manager_switch_and_reboot(target_mode);
@@ -95,10 +105,10 @@ static void router_task(void *arg)
         }
 
 #if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
-        bool scrl = report_contains_key(&report, HID_KEY_SCROLL_LOCK);
-        bool rot_host = scrl && report_contains_key(&report, HID_KEY_H);
-        bool rot_dongle = scrl && report_contains_key(&report, HID_KEY_D);
-        bool eco_key = scrl && report_contains_key(&report, HID_KEY_E);
+        bool scrl = report_contains_key(report, HID_KEY_SCROLL_LOCK);
+        bool rot_host = scrl && report_contains_key(report, HID_KEY_H);
+        bool rot_dongle = scrl && report_contains_key(report, HID_KEY_D);
+        bool eco_key = scrl && report_contains_key(report, HID_KEY_E);
 
         if (rot_host || rot_dongle || eco_key) {
             if (rot_host && !prev_rot_host) {
@@ -124,19 +134,21 @@ static void router_task(void *arg)
         prev_eco = false;
 #endif
 
-        if (s_ctx.send_fn) {
-            s_ctx.send_fn(&report);
+        if (s_ctx.send_kbd_fn) {
+            s_ctx.send_kbd_fn(report);
         }
     }
 }
 
 esp_err_t hotkey_router_start(QueueHandle_t report_queue,
                               adapter_mode_t current_mode,
-                              router_send_fn_t send_fn)
+                              router_send_fn_t send_kbd_fn,
+                              router_send_mouse_fn_t send_mouse_fn)
 {
     s_ctx.queue = report_queue;
     s_ctx.mode = current_mode;
-    s_ctx.send_fn = send_fn;
+    s_ctx.send_kbd_fn = send_kbd_fn;
+    s_ctx.send_mouse_fn = send_mouse_fn;
 
     BaseType_t ok = xTaskCreatePinnedToCore(router_task, "hid_router", 4096, NULL, 7, NULL, 1);
     return (ok == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;

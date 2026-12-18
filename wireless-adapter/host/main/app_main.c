@@ -95,23 +95,26 @@ void app_main(void)
         .on_led_update  = on_radio_led_update,
     };
     char mac_str[18] = {0};
-    router_send_fn_t send_fn = NULL;
+    router_send_fn_t send_kbd_fn = NULL;
+    router_send_mouse_fn_t send_mouse_fn = NULL;
 
     if (mode == ADAPTER_MODE_ESPNOW) {
         ESP_ERROR_CHECK(transport_espnow_init(&cbs, mac_str));
-        send_fn = transport_espnow_send;
+        send_kbd_fn = transport_espnow_send;
+        send_mouse_fn = transport_espnow_send_mouse;
     } else {
         ESP_ERROR_CHECK(transport_ble_init(mode, &cbs, mac_str));
-        send_fn = transport_ble_send;
+        send_kbd_fn = transport_ble_send;
+        send_mouse_fn = transport_ble_send_mouse;
     }
 
     lcd_ui_set_mode(mode, mac_str);
 
     /* 7. Create report queue, start hotkey router, and bring up USB Host HID */
-    QueueHandle_t report_queue = xQueueCreate(16, sizeof(hid_kbd_report_t));
+    QueueHandle_t report_queue = xQueueCreate(32, sizeof(hid_input_evt_t));
     ESP_ERROR_CHECK(report_queue ? ESP_OK : ESP_ERR_NO_MEM);
 
-    ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_fn));
+    ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_kbd_fn, send_mouse_fn));
     ESP_ERROR_CHECK(usb_hid_host_init(report_queue, on_usb_conn_change));
 
     ESP_LOGI(TAG, "Moonlander Wireless Host ready in %s mode (%s)",
