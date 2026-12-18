@@ -351,9 +351,13 @@
           <button id="btnRefreshOryxRuns" type="button">REFRESH STATUS</button>
           <a id="lnkOryxActions" href="https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">ACTIONS / DOWNLOAD .BIN</button></a>
           <a href="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">OPEN ORYX TAB</button></a>
+          <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:0.74rem; font-family:var(--mono); color:var(--muted);">
+            ZOOM <span id="lblOryxZoom" style="color:var(--accent-2); font-weight:700;">75%</span>
+            <input id="rngOryxZoom" type="range" min="55" max="100" step="5" value="75" style="width:92px;" />
+          </label>
         </div>
         <div id="oryxBuildStatus" class="muted" style="font-family:var(--mono);">Edit in Oryx below, save/compile, then trigger your custom QMK merge build.</div>
-        <div class="oryx-frame-wrap">
+        <div id="oryxFrameWrap" class="oryx-frame-wrap">
           <iframe id="oryxIframe" data-src="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" title="ZSA Oryx Layout WAZaM" allow="hid; usb; clipboard-read; clipboard-write"></iframe>
         </div>
       </div>

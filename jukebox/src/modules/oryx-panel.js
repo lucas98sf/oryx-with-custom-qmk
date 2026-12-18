@@ -5,6 +5,19 @@ export function initOryxPanel() {
   const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
   const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns");
   const lnkOryxActions = document.getElementById("lnkOryxActions");
+  const oryxFrameWrap = document.getElementById("oryxFrameWrap");
+  const rngOryxZoom = document.getElementById("rngOryxZoom");
+  const lblOryxZoom = document.getElementById("lblOryxZoom");
+
+  function applyZoom(pct) {
+    const clamped = Math.max(55, Math.min(100, parseInt(pct, 10) || 75));
+    oryxFrameWrap.style.setProperty("--oryx-zoom", String(clamped / 100));
+    rngOryxZoom.value = String(clamped);
+    lblOryxZoom.textContent = `${clamped}%`;
+    localStorage.setItem("ml_oryx_zoom", String(clamped));
+  }
+  applyZoom(localStorage.getItem("ml_oryx_zoom") || "75");
+  rngOryxZoom.addEventListener("input", () => applyZoom(rngOryxZoom.value));
 
   async function refreshOryxRuns() {
     oryxRunBadge.textContent = "CHECKING...";
