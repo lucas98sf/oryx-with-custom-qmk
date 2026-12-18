@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-typedef void (*usb_hid_conn_cb_t)(bool connected);
+typedef void (*usb_hid_conn_cb_t)(bool connected, const char *serial_str);
 
 /**
  * Initialize USB Host library and HID Host driver.

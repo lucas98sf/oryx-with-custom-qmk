@@ -18,7 +18,7 @@ esp_err_t lcd_ui_init(void);
  */
 void lcd_ui_set_mode(adapter_mode_t mode, const char *mac_str);
 void lcd_ui_set_radio_connected(bool connected);
-void lcd_ui_set_usb_connected(bool connected);
+void lcd_ui_set_usb_connected(bool connected, const char *kb_serial);
 void lcd_ui_show_switching(adapter_mode_t target_mode);
 
 /**

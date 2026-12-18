@@ -48,6 +48,8 @@ static volatile bool s_anim_paused = false;
 static volatile bool s_eco_mode = false;
 static uint8_t s_rotation = 0; /* 0=0, 1=90, 2=180, 3=270 */
 static char s_mac_str[20] = "--:--:--:--:--:--";
+static char s_kb_oryx[12] = "";
+static char s_kb_qmk[12] = "";
 static uint16_t *s_line_buf = NULL; /* 240 * 16 RGB565 pixels (7.6 KB) */
 
 static void lcd_fill_rect(int x, int y, int w, int h, uint16_t color_be)
@@ -176,18 +178,24 @@ static void lcd_redraw_hud_locked(void)
     lcd_fill_rect(0, BOT_BAR_Y + 1, HOST_LCD_H_RES, BOT_BAR_H - 1, c_bg);
 
     const char *rf_txt = s_radio_conn
-                             ? "RF:SYNC"
-                             : ((s_mode == ADAPTER_MODE_ESPNOW) ? "RF:RDY" : "RF:PAIR");
-    lcd_draw_text(6, BOT_BAR_Y + 6, rf_txt, 1, s_radio_conn ? c_green : c_amber, c_bg);
-    lcd_draw_text(54, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
-    lcd_draw_text(64, BOT_BAR_Y + 6, s_usb_conn ? "KB:OK" : "KB:--", 1,
-                  s_usb_conn ? c_green : c_amber, c_bg);
-    lcd_draw_text(98, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
+                             ? "RF:OK"
+                             : ((s_mode == ADAPTER_MODE_ESPNOW) ? "RF:RDY" : "RF:BLE");
+    lcd_draw_text(4, BOT_BAR_Y + 6, rf_txt, 1, s_radio_conn ? c_green : c_amber, c_bg);
+    lcd_draw_text(42, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
 
-    const char *mac_tail = (strlen(s_mac_str) >= 8) ? (s_mac_str + strlen(s_mac_str) - 8) : s_mac_str;
-    char id_buf[24];
-    snprintf(id_buf, sizeof(id_buf), "ID:%s", mac_tail);
-    lcd_draw_text(108, BOT_BAR_Y + 6, id_buf, 1, c_muted, c_bg);
+    if (!s_usb_conn) {
+        lcd_draw_text(50, BOT_BAR_Y + 6, "KB:WAIT USB...", 1, c_amber, c_bg);
+    } else if (s_kb_oryx[0] && s_kb_qmk[0]) {
+        char ver_buf[36];
+        snprintf(ver_buf, sizeof(ver_buf), "ORX:%s QMK:%s", s_kb_oryx, s_kb_qmk);
+        lcd_draw_text(50, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+    } else if (s_kb_oryx[0]) {
+        char ver_buf[28];
+        snprintf(ver_buf, sizeof(ver_buf), "ORX:%s", s_kb_oryx);
+        lcd_draw_text(50, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+    } else {
+        lcd_draw_text(50, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
+    }
 }
 
 static void lcd_apply_rotation_locked(uint8_t rot)
@@ -346,14 +354,29 @@ void lcd_ui_set_radio_connected(bool connected)
     xSemaphoreGive(s_mutex);
 }
 
-void lcd_ui_set_usb_connected(bool connected)
+void lcd_ui_set_usb_connected(bool connected, const char *kb_serial)
 {
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (s_usb_conn != connected) {
-        s_usb_conn = connected;
-        lcd_redraw_hud_locked();
+    s_usb_conn = connected;
+    s_kb_oryx[0] = '\0';
+    s_kb_qmk[0] = '\0';
+    if (connected && kb_serial && kb_serial[0]) {
+        /* Expected format: "WAZaM/wOW653" or "WAZaM/wOW653+444605" */
+        const char *slash = strchr(kb_serial, '/');
+        const char *rev = slash ? (slash + 1) : kb_serial;
+        const char *plus = strchr(rev, '+');
+        if (plus) {
+            size_t olen = (size_t)(plus - rev);
+            if (olen >= sizeof(s_kb_oryx)) olen = sizeof(s_kb_oryx) - 1;
+            memcpy(s_kb_oryx, rev, olen);
+            s_kb_oryx[olen] = '\0';
+            snprintf(s_kb_qmk, sizeof(s_kb_qmk), "%.6s", plus + 1);
+        } else {
+            snprintf(s_kb_oryx, sizeof(s_kb_oryx), "%.8s", rev);
+        }
     }
+    lcd_redraw_hud_locked();
     xSemaphoreGive(s_mutex);
 }
 
@@ -423,7 +446,7 @@ void lcd_ui_toggle_eco(void)
 esp_err_t lcd_ui_init(void) { return ESP_OK; }
 void lcd_ui_set_mode(adapter_mode_t mode, const char *mac_str) { (void)mode; (void)mac_str; }
 void lcd_ui_set_radio_connected(bool connected) { (void)connected; }
-void lcd_ui_set_usb_connected(bool connected) { (void)connected; }
+void lcd_ui_set_usb_connected(bool connected, const char *kb_serial) { (void)connected; (void)kb_serial; }
 void lcd_ui_show_switching(adapter_mode_t target_mode) { (void)target_mode; }
 void lcd_ui_rotate_next(void) {}
 void lcd_ui_toggle_eco(void) {}

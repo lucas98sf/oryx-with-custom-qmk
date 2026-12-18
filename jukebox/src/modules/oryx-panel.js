@@ -1,5 +1,7 @@
 export function initOryxPanel() {
   const oryxIframe = document.getElementById("oryxIframe");
+  const oryxRevBadge = document.getElementById("oryxRevBadge");
+  const qmkRevBadge = document.getElementById("qmkRevBadge");
   const oryxRunBadge = document.getElementById("oryxRunBadge");
   const oryxBuildStatus = document.getElementById("oryxBuildStatus");
   const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
@@ -20,7 +22,35 @@ export function initOryxPanel() {
   applyZoom(localStorage.getItem("ml_oryx_zoom") || "75");
   rngOryxZoom.addEventListener("input", () => applyZoom(rngOryxZoom.value));
 
+  async function refreshRepoVersions() {
+    try {
+      const [cfgRes, commitRes] = await Promise.all([
+        fetch("https://raw.githubusercontent.com/lucas98sf/oryx-with-custom-qmk/main/WAZaM/config.h", { cache: "no-store" }),
+        fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits/main"),
+      ]);
+      if (cfgRes.ok) {
+        const txt = await cfgRes.text();
+        const m = txt.match(/#define\s+SERIAL_NUMBER\s+"([^"]+)"/);
+        if (m) {
+          const rev = m[1].includes("/") ? m[1].split("/")[1] : m[1];
+          oryxRevBadge.textContent = `ORYX: ${rev}`;
+          oryxRevBadge.className = "badge ok";
+        }
+      }
+      if (commitRes.ok) {
+        const c = await commitRes.json();
+        if (c && c.sha) {
+          qmkRevBadge.textContent = `QMK: ${c.sha.slice(0, 6)}`;
+          qmkRevBadge.className = "badge ok";
+        }
+      }
+    } catch {
+      // Keep previous badges if offline
+    }
+  }
+
   async function refreshOryxRuns() {
+    refreshRepoVersions();
     oryxRunBadge.textContent = "CHECKING...";
     try {
       const r = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?per_page=1");

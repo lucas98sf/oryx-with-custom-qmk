@@ -92,7 +92,7 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
                 hid_input_evt_t empty = { .type = HID_EVT_KBD };
                 push_evt(&empty);
                 if (s_conn_cb) {
-                    s_conn_cb(false);
+                    s_conn_cb(false, NULL);
                 }
             }
             ESP_ERROR_CHECK_WITHOUT_ABORT(hid_host_device_close(hid_device_handle));
@@ -166,9 +166,17 @@ static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
 
     if (kind == IFACE_KIND_KBD) {
         s_kbd_handle = hid_device_handle;
-        ESP_LOGI(TAG, "USB Boot Keyboard ready");
+        char serial_ascii[HID_STR_DESC_MAX_LENGTH + 1] = {0};
+        hid_host_dev_info_t info = {0};
+        if (hid_host_get_device_info(hid_device_handle, &info) == ESP_OK) {
+            for (int i = 0; i < HID_STR_DESC_MAX_LENGTH && info.iSerialNumber[i] != 0; i++) {
+                wchar_t wc = info.iSerialNumber[i];
+                serial_ascii[i] = (wc >= 0x20 && wc <= 0x7E) ? (char)wc : '?';
+            }
+        }
+        ESP_LOGI(TAG, "USB Boot Keyboard ready (serial='%s')", serial_ascii);
         if (s_conn_cb) {
-            s_conn_cb(true);
+            s_conn_cb(true, serial_ascii[0] ? serial_ascii : NULL);
         }
     } else {
         ESP_LOGI(TAG, "USB Mouse / Shared HID interface ready (iface=%u, kind=%d)",

@@ -62,9 +62,9 @@ static void on_radio_led_update(uint8_t led_mask)
     (void)usb_hid_host_set_leds(led_mask);
 }
 
-static void on_usb_conn_change(bool connected)
+static void on_usb_conn_change(bool connected, const char *serial_str)
 {
-    lcd_ui_set_usb_connected(connected);
+    lcd_ui_set_usb_connected(connected, serial_str);
 }
 
 void app_main(void)
