@@ -441,6 +441,11 @@ void lcd_ui_toggle_eco(void)
     ESP_LOGI(TAG, "Host Eco Mode -> %s", s_eco_mode ? "ON (LCD off)" : "OFF (LCD on)");
 }
 
+bool lcd_ui_is_eco(void)
+{
+    return s_eco_mode;
+}
+
 #else
 
 esp_err_t lcd_ui_init(void) { return ESP_OK; }
@@ -450,5 +455,6 @@ void lcd_ui_set_usb_connected(bool connected, const char *kb_serial) { (void)con
 void lcd_ui_show_switching(adapter_mode_t target_mode) { (void)target_mode; }
 void lcd_ui_rotate_next(void) {}
 void lcd_ui_toggle_eco(void) {}
+bool lcd_ui_is_eco(void) { return false; }
 
 #endif /* CONFIG_HOST_ENABLE_LCD */

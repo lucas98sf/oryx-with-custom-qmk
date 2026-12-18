@@ -32,6 +32,7 @@ void lcd_ui_rotate_next(void);
  * pauses GIF animation to save power, and persists the state in NVS.
  */
 void lcd_ui_toggle_eco(void);
+bool lcd_ui_is_eco(void);
 
 #ifdef __cplusplus
 }

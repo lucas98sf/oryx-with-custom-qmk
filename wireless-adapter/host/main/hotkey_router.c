@@ -7,6 +7,7 @@
 #include "mode_manager.h"
 #include "sdkconfig.h"
 #include "transport.h"
+#include "usb_hid_host.h"
 
 static const char *TAG = "router";
 
@@ -120,8 +121,9 @@ static void router_task(void *arg)
                 transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_FLIP_LCD);
             }
             if (eco_key && !prev_eco) {
-                ESP_LOGI(TAG, "Hotkey ScrollLock+E -> toggle Host Eco Mode");
+                ESP_LOGI(TAG, "Hotkey ScrollLock+E -> toggle Host + Moonlander Eco Mode");
                 lcd_ui_toggle_eco();
+                (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
             }
             prev_rot_host = rot_host;
             prev_rot_dongle = rot_dongle;

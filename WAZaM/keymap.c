@@ -654,7 +654,25 @@ void set_layer_color(int layer) {
   }
 }
 
+static bool wireless_eco_mode = false;
+
+bool led_update_user(led_t led_state) {
+  if (led_state.kana != wireless_eco_mode) {
+    wireless_eco_mode = led_state.kana;
+    if (wireless_eco_mode) {
+      rgb_matrix_disable_noeeprom();
+    } else {
+      rgb_matrix_enable_noeeprom();
+    }
+  }
+  return true;
+}
+
 bool rgb_matrix_indicators_user(void) {
+  if (wireless_eco_mode) {
+    rgb_matrix_set_color_all(0, 0, 0);
+    return false;
+  }
   if (!audio_is_playing_melody() && !jukebox_tone_active) {
     if (jukebox_tempo_active) {
       audio_set_tempo(120);

@@ -19,6 +19,18 @@ typedef enum {
 static QueueHandle_t s_evt_queue = NULL;
 static usb_hid_conn_cb_t s_conn_cb = NULL;
 static hid_host_device_handle_t s_kbd_handle = NULL;
+static uint8_t s_pc_led_mask = 0;
+static bool s_eco_led_on = false;
+
+static esp_err_t flush_kbd_leds(void)
+{
+    if (!s_kbd_handle) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t out = (uint8_t)((s_pc_led_mask & 0x0F) | (s_eco_led_on ? 0x10 : 0x00));
+    return hid_class_request_set_report(
+        s_kbd_handle, HID_REPORT_TYPE_OUTPUT, 0, &out, sizeof(out));
+}
 
 static void push_evt(const hid_input_evt_t *evt)
 {
@@ -175,6 +187,9 @@ static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
             }
         }
         ESP_LOGI(TAG, "USB Boot Keyboard ready (serial='%s')", serial_ascii);
+        if (s_eco_led_on) {
+            (void)flush_kbd_leds();
+        }
         if (s_conn_cb) {
             s_conn_cb(true, serial_ascii[0] ? serial_ascii : NULL);
         }
@@ -216,9 +231,12 @@ esp_err_t usb_hid_host_init(QueueHandle_t report_queue, usb_hid_conn_cb_t conn_c
 
 esp_err_t usb_hid_host_set_leds(uint8_t led_mask)
 {
-    if (!s_kbd_handle) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return hid_class_request_set_report(
-        s_kbd_handle, HID_REPORT_TYPE_OUTPUT, 0, &led_mask, sizeof(led_mask));
+    s_pc_led_mask = led_mask;
+    return flush_kbd_leds();
+}
+
+esp_err_t usb_hid_host_set_eco_led(bool eco_on)
+{
+    s_eco_led_on = eco_on;
+    return flush_kbd_leds();
 }

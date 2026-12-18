@@ -85,6 +85,7 @@ void app_main(void)
 
     /* 4. Initialize 1.3" ST7789 LCD status UI */
     ESP_ERROR_CHECK_WITHOUT_ABORT(lcd_ui_init());
+    (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
 
     /* 5. Start physical MENU button monitor for reboot-to-switch */
     ESP_ERROR_CHECK(mode_manager_start_button_monitor(mode));

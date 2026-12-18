@@ -21,7 +21,7 @@ Tracked future improvements for the **ZSA Moonlander Wireless Adapter (EVA-02)**
 ## 2. Wireless Adapter Enhancements (`wireless-adapter/`)
 
 - [ ] **Dynamic GIF Storage (SPIFFS / LittleFS / Dedicated Flash Partition):** Store animated GIF frames in a separate data partition so the web app can upload new GIFs over USB/Wi-Fi without recompiling the ESP-IDF firmware.
-- [ ] **Moonlander RGB Sync in Eco Mode (`Scroll Lock + E`):** Forward a custom Raw HID command from the Host ESP32 to the Moonlander to toggle Moonlander RGB LEDs off/on alongside the Host 1.3" LCD for maximum power-bank battery life.
+- [x] **Moonlander RGB Sync in Eco Mode (`Scroll Lock + E`):** Host signals Eco Mode to the Moonlander via USB HID LED bit 4 (Kana) and `WAZaM/keymap.c` disables/enables RGB matrix cleanly via `led_update_user`.
 - [ ] **BLE Slot Pairing / Clear-Bond Hotkey:** Add a hotkey (e.g. `Scroll Lock + Backspace`) to clear the active BLE slot's bond so re-pairing to a new device is effortless.
 - [ ] **Dongle MAC Pairing via NVS / Web Serial:** Allow updating the paired Dongle MAC address without rebuilding `host`.
 
