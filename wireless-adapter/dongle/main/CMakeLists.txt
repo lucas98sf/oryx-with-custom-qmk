@@ -1,0 +1,18 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "usb_hid_device.c"
+        "espnow_rx.c"
+        "status_led.c"
+        "status_lcd.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        wireless_hid_proto
+        nvs_flash
+        driver
+        esp_timer
+        esp_wifi
+        esp_netif
+        esp_event
+)

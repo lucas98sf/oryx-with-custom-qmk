@@ -1,0 +1,23 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "mode_manager.c"
+        "usb_hid_host.c"
+        "hotkey_router.c"
+        "transport_espnow.c"
+        "transport_ble.c"
+        "lcd_ui.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        wireless_hid_proto
+        nvs_flash
+        driver
+        esp_lcd
+        esp_wifi
+        esp_netif
+        esp_event
+        bt
+        esp_hid
+        usb
+)

@@ -1,0 +1,295 @@
+#include "transport.h"
+
+#include <stdio.h>
+#include <string.h>
+#include "esp_bt.h"
+#include "esp_hidd.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "host/ble_gap.h"
+#include "host/ble_hs.h"
+#include "host/ble_hs_id.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
+
+/* Declared in NimBLE store config (linked when CONFIG_BT_NIMBLE_NVS_PERSIST=y) */
+void ble_store_config_init(void);
+
+static const char *TAG = "ble_hid";
+
+#define BLE_HID_REPORT_ID_KBD 1
+#define BLE_APPEARANCE_KEYBOARD 0x03C1
+
+/* Standard HID Keyboard Report Map (Report ID 1: 8-byte Input, 1-byte LED Output) */
+static const uint8_t s_kbd_report_map[] = {
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x06,       /* Usage (Keyboard) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, BLE_HID_REPORT_ID_KBD, /* Report ID (1) */
+    0x05, 0x07,       /*   Usage Page (Keyboard/Keypad) */
+    0x19, 0xE0,       /*   Usage Minimum (Left Control) */
+    0x29, 0xE7,       /*   Usage Maximum (Right GUI) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x01,       /*   Logical Maximum (1) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x95, 0x08,       /*   Report Count (8) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) - Modifiers */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x81, 0x01,       /*   Input (Constant) - Reserved */
+    0x95, 0x05,       /*   Report Count (5) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x05, 0x08,       /*   Usage Page (LEDs) */
+    0x19, 0x01,       /*   Usage Minimum (Num Lock) */
+    0x29, 0x05,       /*   Usage Maximum (Kana) */
+    0x91, 0x02,       /*   Output (Data, Variable, Absolute) - LEDs */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x75, 0x03,       /*   Report Size (3) */
+    0x91, 0x01,       /*   Output (Constant) - LED padding */
+    0x95, 0x06,       /*   Report Count (6) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x65,       /*   Logical Maximum (101) */
+    0x05, 0x07,       /*   Usage Page (Keyboard/Keypad) */
+    0x19, 0x00,       /*   Usage Minimum (0) */
+    0x29, 0x65,       /*   Usage Maximum (101) */
+    0x81, 0x00,       /*   Input (Data, Array) - 6 keycodes */
+    0xC0              /* End Collection */
+};
+
+static esp_hid_raw_report_map_t s_report_maps[] = {
+    {
+        .data = s_kbd_report_map,
+        .len = sizeof(s_kbd_report_map),
+    },
+};
+
+static char s_dev_name[24] = "Moonlander BLE 1";
+static char s_serial[16] = "ML-BLE-1";
+static esp_hid_device_config_t s_hid_cfg = {
+    .vendor_id         = 0x3297, /* ZSA Technology Labs VID */
+    .product_id        = 0x1969, /* Moonlander PID */
+    .version           = 0x0100,
+    .device_name       = s_dev_name,
+    .manufacturer_name = "ZSA Moonlander Wireless",
+    .serial_number     = s_serial,
+    .report_maps       = s_report_maps,
+    .report_maps_len   = 1,
+};
+
+static esp_hidd_dev_t *s_hid_dev = NULL;
+static transport_callbacks_t s_cbs = {0};
+static bool s_connected = false;
+static uint8_t s_slot_addr[6] = {0};
+
+static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
+
+static void ble_start_advertising(void)
+{
+    struct ble_hs_adv_fields fields = {0};
+    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.appearance = BLE_APPEARANCE_KEYBOARD;
+    fields.appearance_is_present = 1;
+
+    static const ble_uuid16_t hid_uuid = BLE_UUID16_INIT(0x1812);
+    fields.uuids16 = (ble_uuid16_t *)&hid_uuid;
+    fields.num_uuids16 = 1;
+    fields.uuids16_is_complete = 1;
+
+    fields.name = (uint8_t *)s_dev_name;
+    fields.name_len = (uint8_t)strlen(s_dev_name);
+    fields.name_is_complete = 1;
+
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gap_adv_set_fields failed: %d", rc);
+        return;
+    }
+
+    struct ble_gap_adv_params adv_params = {0};
+    adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
+    adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv_params.itvl_min = BLE_GAP_ADV_FAST_INTERVAL1_MIN;
+    adv_params.itvl_max = BLE_GAP_ADV_FAST_INTERVAL1_MAX;
+
+    rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, NULL, BLE_HS_FOREVER,
+                           &adv_params, ble_gap_event_cb, NULL);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gap_adv_start failed: %d", rc);
+    } else {
+        ESP_LOGI(TAG, "Advertising as '%s'", s_dev_name);
+    }
+}
+
+static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
+{
+    (void)arg;
+    switch (event->type) {
+        case BLE_GAP_EVENT_CONNECT:
+            if (event->connect.status == 0) {
+                ESP_LOGI(TAG, "BLE GAP connected (handle=%u)", event->connect.conn_handle);
+                /* Request low-latency connection parameters (7.5ms - 15ms) */
+                struct ble_gap_upd_params upd = {
+                    .itvl_min = 6,   /* 6 * 1.25ms = 7.5ms */
+                    .itvl_max = 12,  /* 12 * 1.25ms = 15ms */
+                    .latency = 0,
+                    .supervision_timeout = 400,
+                };
+                ble_gap_update_params(event->connect.conn_handle, &upd);
+                ble_gap_security_initiate(event->connect.conn_handle);
+            } else {
+                ble_start_advertising();
+            }
+            break;
+
+        case BLE_GAP_EVENT_DISCONNECT:
+            ESP_LOGI(TAG, "BLE GAP disconnected (reason=%d)", event->disconnect.reason);
+            s_connected = false;
+            if (s_cbs.on_conn_change) {
+                s_cbs.on_conn_change(false);
+            }
+            ble_start_advertising();
+            break;
+
+        case BLE_GAP_EVENT_ADV_COMPLETE:
+            ble_start_advertising();
+            break;
+
+        case BLE_GAP_EVENT_ENC_CHANGE:
+            ESP_LOGI(TAG, "BLE encryption change status=%d", event->enc_change.status);
+            break;
+
+        case BLE_GAP_EVENT_REPEAT_PAIRING: {
+            struct ble_gap_conn_desc desc;
+            ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc);
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+            return BLE_GAP_REPEAT_PAIRING_RETRY;
+        }
+
+        default:
+            break;
+    }
+    return 0;
+}
+
+static void ble_hidd_event_cb(void *handler_args, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)handler_args;
+    (void)base;
+    esp_hidd_event_t event = (esp_hidd_event_t)id;
+    esp_hidd_event_data_t *param = (esp_hidd_event_data_t *)event_data;
+
+    switch (event) {
+        case ESP_HIDD_START_EVENT:
+            ESP_LOGI(TAG, "HIDD service started");
+            break;
+
+        case ESP_HIDD_CONNECT_EVENT:
+            ESP_LOGI(TAG, "HIDD host connected");
+            s_connected = true;
+            if (s_cbs.on_conn_change) {
+                s_cbs.on_conn_change(true);
+            }
+            break;
+
+        case ESP_HIDD_DISCONNECT_EVENT:
+            ESP_LOGI(TAG, "HIDD host disconnected");
+            s_connected = false;
+            if (s_cbs.on_conn_change) {
+                s_cbs.on_conn_change(false);
+            }
+            break;
+
+        case ESP_HIDD_OUTPUT_EVENT:
+            if (param && param->output.length >= 1 && s_cbs.on_led_update) {
+                s_cbs.on_led_update(param->output.data[0]);
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+static void ble_on_reset(int reason)
+{
+    ESP_LOGW(TAG, "NimBLE host reset (reason=%d)", reason);
+}
+
+static void ble_on_sync(void)
+{
+    int rc = ble_hs_id_set_rnd(s_slot_addr);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_hs_id_set_rnd failed: %d", rc);
+    }
+    ble_start_advertising();
+}
+
+static void nimble_host_task(void *param)
+{
+    (void)param;
+    nimble_port_run();
+    nimble_port_freertos_deinit();
+}
+
+esp_err_t transport_ble_init(adapter_mode_t slot, const transport_callbacks_t *cbs, char mac_str_out[18])
+{
+    if (cbs) {
+        s_cbs = *cbs;
+    }
+
+    int slot_num = (slot >= ADAPTER_MODE_BLE_1 && slot <= ADAPTER_MODE_BLE_3) ? (int)slot : 1;
+    snprintf(s_dev_name, sizeof(s_dev_name), "Moonlander BLE %d", slot_num);
+    snprintf(s_serial, sizeof(s_serial), "ML-BLE-%d", slot_num);
+
+    /* Derive a unique deterministic Static Random BLE Address per slot (1..3) */
+    uint8_t base_mac[6] = {0};
+    ESP_ERROR_CHECK(esp_read_mac(base_mac, ESP_MAC_BT));
+    /* NimBLE address bytes are little-endian: s_slot_addr[5] is MSB */
+    for (int i = 0; i < 6; i++) {
+        s_slot_addr[i] = base_mac[5 - i];
+    }
+    s_slot_addr[0] ^= (uint8_t)(slot_num * 0x11);
+    s_slot_addr[5] |= 0xC0; /* Required by Bluetooth Core Spec for static random addr */
+
+    if (mac_str_out) {
+        snprintf(mac_str_out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+                 s_slot_addr[5], s_slot_addr[4], s_slot_addr[3],
+                 s_slot_addr[2], s_slot_addr[1], s_slot_addr[0]);
+    }
+
+    ESP_ERROR_CHECK(nimble_port_init());
+
+    ble_hs_cfg.reset_cb = ble_on_reset;
+    ble_hs_cfg.sync_cb = ble_on_sync;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    ble_svc_gap_device_name_set(s_dev_name);
+    ble_svc_gap_device_appearance_set(BLE_APPEARANCE_KEYBOARD);
+
+    ESP_ERROR_CHECK(esp_hidd_dev_init(&s_hid_cfg, ESP_HID_TRANSPORT_BLE, ble_hidd_event_cb, &s_hid_dev));
+    ble_store_config_init();
+
+    nimble_port_freertos_init(nimble_host_task);
+    ESP_LOGI(TAG, "NimBLE HID initialized for slot %d (%s)", slot_num, s_dev_name);
+    return ESP_OK;
+}
+
+esp_err_t transport_ble_send(const hid_kbd_report_t *report)
+{
+    if (!report || !s_hid_dev || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return esp_hidd_dev_input_set(
+        s_hid_dev, 0, BLE_HID_REPORT_ID_KBD, (uint8_t *)report, sizeof(*report));
+}

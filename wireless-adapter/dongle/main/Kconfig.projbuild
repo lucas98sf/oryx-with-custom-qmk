@@ -1,0 +1,29 @@
+menu "Moonlander Wireless Dongle Configuration"
+
+    config DONGLE_HOST_MAC
+        string "Allowed Host Board MAC (00:00:00:00:00:00 = accept any)"
+        default "00:00:00:00:00:00"
+        help
+            Optional MAC allow-list for the keyboard-side ESP32-S3-USB-OTG board.
+            Leave as 00:00:00:00:00:00 to accept valid packets from any host board.
+
+    config DONGLE_ESPNOW_CHANNEL
+        int "ESP-NOW Wi-Fi Channel (1-13)"
+        range 1 13
+        default 1
+        help
+            Must match the channel configured on the Host board.
+
+    config DONGLE_ENABLE_LED
+        bool "Enable onboard APA102 RGB LED (GPIO 39/40)"
+        default y
+        help
+            Indicates link status and Caps Lock state using the T-Dongle-S3 RGB LED.
+
+    config DONGLE_ENABLE_LCD
+        bool "Enable onboard 0.96-inch ST7735 LCD (80x160)"
+        default y
+        help
+            Displays the Dongle's MAC address (for pairing), link status, and Caps Lock.
+
+endmenu

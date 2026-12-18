@@ -1,0 +1,47 @@
+menu "Moonlander Wireless Host Configuration"
+
+    config HOST_USE_BSP_USB_POWER
+        bool "Use espressif/esp32_s3_usb_otg BSP for USB power/mux init"
+        default y
+        help
+            When enabled, calls bsp_usb_mode_select_host() and
+            bsp_usb_host_power_mode(BSP_USB_HOST_POWER_MODE_USB_DEV, true).
+            When disabled, configures GPIOs 18, 12, 13, and 17 directly.
+
+    config HOST_DONGLE_MAC
+        string "PC Dongle MAC address (AA:BB:CC:DD:EE:FF)"
+        default "FF:FF:FF:FF:FF:FF"
+        help
+            Set this to the LILYGO T-Dongle-S3 Wi-Fi STA MAC address printed
+            on its serial monitor / LCD. Leaving FF:FF:FF:FF:FF:FF uses
+            broadcast mode (useful for initial testing, replace with unicast
+            MAC for lowest latency and reliability).
+
+    config HOST_ESPNOW_CHANNEL
+        int "ESP-NOW Wi-Fi Channel (1-13)"
+        range 1 13
+        default 1
+        help
+            Must match the channel configured on the PC Dongle.
+
+    config HOST_ENABLE_LCD
+        bool "Enable 1.3-inch ST7789 status LCD"
+        default y
+        help
+            Displays active mode (2.4GHz / BLE 1..3), connection state,
+            USB keyboard status, and MAC address on the onboard LCD.
+
+    config HOST_ENABLE_HOTKEY_SWITCH
+        bool "Enable Scroll Lock + 0/1/2/3 mode switching hotkey"
+        default y
+        help
+            Hold Scroll Lock and press 0 (2.4GHz) or 1/2/3 (BLE slots) to
+            switch modes and reboot.
+
+    config HOST_MENU_BUTTON_GPIO
+        int "MENU button GPIO (cycles mode on press)"
+        default 14
+        help
+            On ESP32-S3-USB-OTG, the physical MENU button is GPIO 14 (active low).
+
+endmenu

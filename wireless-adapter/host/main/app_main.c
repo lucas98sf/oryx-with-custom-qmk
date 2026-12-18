@@ -1,0 +1,119 @@
+#include <stdio.h>
+#include "driver/gpio.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "nvs_flash.h"
+#include "sdkconfig.h"
+
+#if CONFIG_HOST_USE_BSP_USB_POWER
+#include "bsp/esp32_s3_usb_otg.h"
+#endif
+
+#include "hotkey_router.h"
+#include "lcd_ui.h"
+#include "mode_manager.h"
+#include "transport.h"
+#include "usb_hid_host.h"
+#include "wireless_hid_proto.h"
+
+static const char *TAG = "host_main";
+
+/* Manual GPIO definitions for ESP32-S3-USB-OTG power & USB mux */
+#define GPIO_USB_SEL       18
+#define GPIO_DEV_VBUS_EN   12
+#define GPIO_BOOST_EN      13
+#define GPIO_IDEV_LIMIT_EN 17
+
+static void init_board_usb_host_power(void)
+{
+#if CONFIG_HOST_USE_BSP_USB_POWER
+    ESP_LOGI(TAG, "Configuring USB Host mux & 5V power via esp32_s3_usb_otg BSP");
+    bsp_usb_mode_select_host();
+    bsp_usb_host_power_mode(BSP_USB_HOST_POWER_MODE_USB_DEV, true);
+#else
+    ESP_LOGI(TAG, "Configuring USB Host mux & 5V power via manual GPIOs (18/12/13/17)");
+    const gpio_config_t out_cfg = {
+        .pin_bit_mask = (1ULL << GPIO_USB_SEL) |
+                        (1ULL << GPIO_DEV_VBUS_EN) |
+                        (1ULL << GPIO_BOOST_EN) |
+                        (1ULL << GPIO_IDEV_LIMIT_EN),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&out_cfg));
+
+    gpio_set_level(GPIO_BOOST_EN, 0);      /* Keep internal battery boost OFF */
+    gpio_set_level(GPIO_USB_SEL, 1);       /* Route USB data to Female HOST port */
+    gpio_set_level(GPIO_IDEV_LIMIT_EN, 1); /* Enable 500mA current limit */
+    gpio_set_level(GPIO_DEV_VBUS_EN, 1);   /* Route 5V from power bank to HOST port */
+#endif
+}
+
+static void on_radio_conn_change(bool connected)
+{
+    lcd_ui_set_radio_connected(connected);
+}
+
+static void on_radio_led_update(uint8_t led_mask)
+{
+    (void)usb_hid_host_set_leds(led_mask);
+}
+
+static void on_usb_conn_change(bool connected)
+{
+    lcd_ui_set_usb_connected(connected);
+}
+
+void app_main(void)
+{
+    /* 1. Route USB data & 5V VBUS to the USB-A Female host port immediately */
+    init_board_usb_host_power();
+
+    /* 2. Initialize NVS (stores active mode & NimBLE bonds) */
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    /* 3. Load persisted operating mode (0 = 2.4GHz, 1..3 = BLE slots) */
+    adapter_mode_t mode = mode_manager_load();
+
+    /* 4. Initialize 1.3" ST7789 LCD status UI */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(lcd_ui_init());
+
+    /* 5. Start physical MENU button monitor for reboot-to-switch */
+    ESP_ERROR_CHECK(mode_manager_start_button_monitor(mode));
+
+    /* 6. Initialize ONLY the selected radio stack (no Wi-Fi/BLE coexistence overhead) */
+    const transport_callbacks_t cbs = {
+        .on_conn_change = on_radio_conn_change,
+        .on_led_update  = on_radio_led_update,
+    };
+    char mac_str[18] = {0};
+    router_send_fn_t send_fn = NULL;
+
+    if (mode == ADAPTER_MODE_ESPNOW) {
+        ESP_ERROR_CHECK(transport_espnow_init(&cbs, mac_str));
+        send_fn = transport_espnow_send;
+    } else {
+        ESP_ERROR_CHECK(transport_ble_init(mode, &cbs, mac_str));
+        send_fn = transport_ble_send;
+    }
+
+    lcd_ui_set_mode(mode, mac_str);
+
+    /* 7. Create report queue, start hotkey router, and bring up USB Host HID */
+    QueueHandle_t report_queue = xQueueCreate(16, sizeof(hid_kbd_report_t));
+    ESP_ERROR_CHECK(report_queue ? ESP_OK : ESP_ERR_NO_MEM);
+
+    ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_fn));
+    ESP_ERROR_CHECK(usb_hid_host_init(report_queue, on_usb_conn_change));
+
+    ESP_LOGI(TAG, "Moonlander Wireless Host ready in %s mode (%s)",
+             adapter_mode_name(mode), mac_str);
+}

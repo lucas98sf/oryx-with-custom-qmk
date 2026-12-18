@@ -3,12 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0c0a14" />
+  <meta name="theme-color" content="#12070b" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" href="./icon-192.png" />
-  <title>Moonlander MIDI / MP3 Jukebox &amp; QMK Song Exporter</title>
+  <title>Moonlander EVA-02 Studio — Jukebox &amp; Wireless GIF</title>
   <style>
     :root {
+      /* EVA-02 Asuka default theme */
+      --bg: #10070a;
+      --panel: #1b0d12;
+      --panel-2: #271219;
+      --border: #5a202e;
+      --accent: #e6192e;
+      --accent-2: #ff8c00;
+      --amber: #ffb703;
+      --text: #fff5f2;
+      --muted: #c99ca6;
+      --warn: #ffb703;
+      --danger: #ff4d6d;
+      --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body[data-theme="eva01"] {
       --bg: #0c0a14;
       --panel: #151125;
       --panel-2: #1d1733;
@@ -20,18 +36,19 @@
       --muted: #a39ac2;
       --warn: #fbbf24;
       --danger: #f87171;
-      --mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 20px;
-      background: radial-gradient(circle at top right, #231442 0%, var(--bg) 55%);
+      background: radial-gradient(circle at top right, #3a1019 0%, var(--bg) 58%);
       color: var(--text);
       font-family: var(--sans);
       line-height: 1.45;
       min-height: 100vh;
+    }
+    body[data-theme="eva01"] {
+      background: radial-gradient(circle at top right, #231442 0%, var(--bg) 55%);
     }
     .container {
       max-width: 1180px;
@@ -434,6 +451,92 @@
       line-height: 1.4;
     }
     .muted { color: var(--muted); font-size: 0.81rem; }
+    /* EVA-02 overrides & Studio Tabs */
+    body:not([data-theme="eva01"]) .badge {
+      background: rgba(230, 25, 46, 0.2);
+      border-color: rgba(255, 140, 0, 0.55);
+      color: #ffd0b0;
+    }
+    body:not([data-theme="eva01"]) .card h2 { color: #ffd4c4; }
+    body:not([data-theme="eva01"]) .dropzone { border-color: #7a2838; background: rgba(39, 18, 25, 0.55); }
+    body:not([data-theme="eva01"]) button { border-color: #6b2636; }
+    body:not([data-theme="eva01"]) button:hover:not(:disabled) { border-color: var(--accent-2); background: #381722; }
+    .nav-tabs {
+      display: flex;
+      gap: 8px;
+      padding: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .nav-tab {
+      flex: 1;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .nav-tab.active {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+    .preview-stage {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 14px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .lcd-bezel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      background: #090608;
+      border: 2px solid var(--border);
+      border-radius: 12px;
+    }
+    .lcd-bezel canvas {
+      image-rendering: pixelated;
+      border: 1px solid rgba(255, 140, 0, 0.45);
+      border-radius: 4px;
+      background: #000;
+    }
+    .hotkey-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    .hotkey-table th, .hotkey-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hotkey-table th { color: var(--accent-2); font-size: 0.78rem; text-transform: uppercase; }
+    pre#wirelessLog {
+      margin: 0;
+      padding: 10px 12px;
+      min-height: 90px;
+      max-height: 220px;
+      overflow: auto;
+      background: #090608;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: #ffd8c2;
+      white-space: pre-wrap;
+    }
   </style>
 </head>
 <body>
@@ -441,17 +544,25 @@
     <header>
       <div>
         <h1>
-          Moonlander MIDI &amp; MP3 Jukebox
-          <span class="badge">EVA-01 Raw HID + 10 Flash Slots</span>
+          Moonlander EVA-02 Studio
+          <span id="themeBadge" class="badge">UNIT-02 ASUKA // Wireless + Jukebox</span>
         </h1>
-        <div class="muted">Drop any <code>.mid</code> or <code>.mp3</code>/<code>.wav</code> file, visually crop the section you want, save permanently to <code>MO(1) + 1..0</code>, or export QMK C code.</div>
+        <div class="muted">Music Jukebox (<code>MO(1) + 1..0</code>) &amp; Wireless Dual-Screen GIF Studio (<code>ESP32-S3-USB-OTG</code> + <code>T-Dongle-S3</code>).</div>
       </div>
       <div class="btn-row">
+        <button id="btnToggleTheme" type="button" title="Switch EVA-02 Asuka / EVA-01 Shinji theme">Theme: EVA-02 Asuka</button>
         <span id="hidStatus" class="badge warn">Keyboard: Disconnected</span>
         <button id="btnConnect" class="primary">Connect Moonlander (WebHID)</button>
       </div>
     </header>
 
+    <div class="nav-tabs" role="tablist">
+      <button id="btnTabMusic" class="nav-tab active" type="button">Music Jukebox (MIDI / MP3)</button>
+      <button id="btnTabWireless" class="nav-tab" type="button">Wireless &amp; GIF Studio (EVA-02 LCDs)</button>
+      <button id="btnTabOryx" class="nav-tab" type="button">Oryx Layout &amp; Custom QMK Build</button>
+    </div>
+
+    <div id="tabMusic" style="display:grid; gap:16px;">
     <div id="envBanner" class="banner"></div>
 
     <div class="grid-2">
@@ -658,6 +769,129 @@
       </div>
       <textarea id="cOutput" readonly spellcheck="false">// Load a .mid or .mp3/.wav file (or click "Load Evangelion Intro Demo") to generate QMK SONG(...) C code.</textarea>
     </details>
+    </div><!-- /#tabMusic -->
+
+    <div id="tabWireless" style="display:none; gap:16px;">
+      <div class="grid-2">
+        <div class="card">
+          <h2>
+            <span>1. Load GIF / Image for Host &amp; Dongle LCDs</span>
+            <span id="gifMetaBadge" class="badge">No GIF loaded</span>
+          </h2>
+          <div id="gifDropzone" class="dropzone">
+            <input id="gifFileInput" type="file" accept=".gif,.png,.jpg,.jpeg,.webp,image/*" style="display:none" />
+            <div style="font-weight:700; margin-bottom:4px;">Drop any animated <code>.gif</code> or <code>.png</code> here, or click to browse</div>
+            <div class="muted">Decodes all GIF frames in-browser and packs lossless 8-bit RGB565 indexed headers for both screens.</div>
+          </div>
+
+          <div class="controls-grid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px;">
+            <label class="ctrl">
+              <span>Host Crop Y: <strong id="lblHostCropY">4%</strong></span>
+              <input id="rngHostCropY" type="range" min="0" max="100" value="4" />
+            </label>
+            <label class="ctrl">
+              <span>Dongle Crop Y: <strong id="lblDongleCropY">0%</strong></span>
+              <input id="rngDongleCropY" type="range" min="0" max="100" value="0" />
+            </label>
+            <label class="ctrl">
+              <span>Frame Delay: <strong id="lblGifDelay">80ms</strong></span>
+              <input id="rngGifDelay" type="range" min="40" max="250" step="10" value="80" />
+            </label>
+            <label class="ctrl">
+              <span>Max Frames: <strong id="lblGifMaxFrames">22</strong></span>
+              <input id="rngGifMaxFrames" type="range" min="1" max="28" value="22" />
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnGifPlayPause" type="button" disabled>Pause Preview</button>
+            <button id="btnPreviewHostRot" type="button">Host Preview: 0&deg;</button>
+            <button id="btnPreviewDongleFlip" type="button">Dongle Preview: 0&deg;</button>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnDlHostH" type="button" disabled>Download asuka_host_anim.h</button>
+            <button id="btnDlDongleH" type="button" disabled>Download asuka_dongle_anim.h</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>2. Live EVA-02 Dual-Screen Preview</span>
+            <span id="gifSizeBadge" class="badge">Ready</span>
+          </h2>
+          <div class="preview-stage">
+            <div class="lcd-bezel">
+              <span class="muted">Host ST7789 (240&times;240)</span>
+              <canvas id="cvsHostPreview" width="240" height="240" style="width:200px; height:200px;"></canvas>
+            </div>
+            <div class="lcd-bezel">
+              <span class="muted">Dongle ST7735 (80&times;160)</span>
+              <canvas id="cvsDonglePreview" width="80" height="160" style="width:100px; height:200px;"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2>
+            <span>3. Local Build &amp; Flash (via <code>jukebox.cmd</code>)</span>
+            <span id="localApiBadge" class="badge warn">Checking local server...</span>
+          </h2>
+          <div class="muted">When running locally via <code>jukebox\jukebox.cmd</code>, you can save the generated GIF directly into the ESP-IDF firmware and flash either board in one click.</div>
+          <div class="btn-row">
+            <button id="btnRefreshPorts" type="button">Detect Boards</button>
+            <span id="lblPorts" class="muted">Host: -- | Dongle: --</span>
+          </div>
+          <div class="btn-row">
+            <button id="btnFlashHost" class="primary" type="button" disabled>Save GIF &amp; Flash Host (USB-C)</button>
+            <button id="btnFlashDongle" class="primary" type="button" disabled>Save GIF &amp; Flash Dongle (BOOT)</button>
+          </div>
+          <pre id="wirelessLog">Waiting for local jukebox server...</pre>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>4. Wireless Hotkeys &amp; Live Orientation</span>
+            <span class="badge">Saved in NVS</span>
+          </h2>
+          <table class="hotkey-table">
+            <thead>
+              <tr><th>Shortcut</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>Scroll Lock + 0</code></td><td>Switch to <strong>2.4GHz ESP-NOW</strong> (Dongle)</td></tr>
+              <tr><td><code>Scroll Lock + 1 / 2 / 3</code></td><td>Switch to <strong>BLE Slot 1 / 2 / 3</strong></td></tr>
+              <tr><td><code>Scroll Lock + H</code></td><td>Rotate <strong>Host</strong> LCD +90&deg; (0/90/180/270&deg;, saved)</td></tr>
+              <tr><td><code>Scroll Lock + D</code></td><td>Flip <strong>Dongle</strong> LCD 180&deg; remotely over 2.4GHz (saved)</td></tr>
+              <tr><td><code>Scroll Lock + E</code></td><td>Toggle <strong>Eco Mode</strong> (Host LCD &amp; GIF sleep, saved)</td></tr>
+              <tr><td><code>MENU button</code> (GPIO 14)</td><td>Cycle 2.4GHz &rarr; BLE 1 &rarr; BLE 2 &rarr; BLE 3</td></tr>
+            </tbody>
+          </table>
+          <div class="muted">Orientation changes apply immediately without rebooting and persist across power cycles.</div>
+        </div>
+      </div>
+    </div><!-- /#tabWireless -->
+
+    <div id="tabOryx" style="display:none; gap:16px;">
+      <div class="card">
+        <h2>
+          <span>Oryx Layout Editor (<code>WAZaM</code>) + Custom QMK Build</span>
+          <span id="oryxRunBadge" class="badge">Checking latest build...</span>
+        </h2>
+        <div class="btn-row">
+          <button id="btnTriggerOryxBuild" class="primary" type="button">Trigger Custom QMK Build (GitHub Actions)</button>
+          <button id="btnRefreshOryxRuns" type="button">Refresh Build Status</button>
+          <a id="lnkOryxActions" href="https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">Open Actions / Download .bin</button></a>
+          <a href="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">Open Oryx in New Tab</button></a>
+        </div>
+        <div id="oryxBuildStatus" class="muted">Edit your layout in Oryx below, save/compile in Oryx, then click "Trigger Custom QMK Build" to merge with your Jukebox QMK firmware — no Chrome extension required.</div>
+        <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden; background:#090608;">
+          <iframe id="oryxIframe" data-src="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" title="ZSA Oryx Layout WAZaM" style="width:100%; height:76vh; border:0; display:block;" allow="hid; usb; clipboard-read; clipboard-write"></iframe>
+        </div>
+      </div>
+    </div><!-- /#tabOryx -->
   </div>
 
 <script>
@@ -3050,6 +3284,498 @@
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
+})();
+</script>
+<script>
+(() => {
+  "use strict";
+
+  // --- Theme Switcher (EVA-02 Asuka default / EVA-01 Shinji) ---
+  const btnToggleTheme = document.getElementById("btnToggleTheme");
+  const themeBadge = document.getElementById("themeBadge");
+  function applyTheme(t) {
+    if (t === "eva01") {
+      document.body.setAttribute("data-theme", "eva01");
+      btnToggleTheme.textContent = "Theme: EVA-01 Shinji";
+      themeBadge.textContent = "UNIT-01 SHINJI // Wireless + Jukebox";
+    } else {
+      document.body.removeAttribute("data-theme");
+      btnToggleTheme.textContent = "Theme: EVA-02 Asuka";
+      themeBadge.textContent = "UNIT-02 ASUKA // Wireless + Jukebox";
+    }
+    localStorage.setItem("ml_studio_theme", t);
+  }
+  applyTheme(localStorage.getItem("ml_studio_theme") || "eva02");
+  btnToggleTheme.addEventListener("click", () => {
+    const cur = document.body.getAttribute("data-theme") === "eva01" ? "eva01" : "eva02";
+    applyTheme(cur === "eva02" ? "eva01" : "eva02");
+  });
+
+  // --- Top-Level Tabs ---
+  const btnTabMusic = document.getElementById("btnTabMusic");
+  const btnTabWireless = document.getElementById("btnTabWireless");
+  const btnTabOryx = document.getElementById("btnTabOryx");
+  const tabMusic = document.getElementById("tabMusic");
+  const tabWireless = document.getElementById("tabWireless");
+  const tabOryx = document.getElementById("tabOryx");
+  const oryxIframe = document.getElementById("oryxIframe");
+  function switchTab(which) {
+    tabMusic.style.display = which === "music" ? "grid" : "none";
+    tabWireless.style.display = which === "wireless" ? "grid" : "none";
+    tabOryx.style.display = which === "oryx" ? "grid" : "none";
+    btnTabMusic.classList.toggle("active", which === "music");
+    btnTabWireless.classList.toggle("active", which === "wireless");
+    btnTabOryx.classList.toggle("active", which === "oryx");
+    if (which === "wireless") refreshLocalStatus();
+    if (which === "oryx") {
+      if (!oryxIframe.src) oryxIframe.src = oryxIframe.dataset.src;
+      refreshOryxRuns();
+    }
+  }
+  btnTabMusic.addEventListener("click", () => switchTab("music"));
+  btnTabWireless.addEventListener("click", () => switchTab("wireless"));
+  btnTabOryx.addEventListener("click", () => switchTab("oryx"));
+
+  // --- Oryx Custom QMK Build Controls ---
+  const oryxRunBadge = document.getElementById("oryxRunBadge");
+  const oryxBuildStatus = document.getElementById("oryxBuildStatus");
+  const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
+  const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns");
+  const lnkOryxActions = document.getElementById("lnkOryxActions");
+
+  async function refreshOryxRuns() {
+    oryxRunBadge.textContent = "Checking...";
+    try {
+      const r = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?per_page=1");
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const data = await r.json();
+      const run = data.workflow_runs && data.workflow_runs[0];
+      if (!run) {
+        oryxRunBadge.textContent = "No runs yet";
+        return;
+      }
+      const st = run.status === "completed" ? (run.conclusion || "done") : run.status;
+      oryxRunBadge.textContent = `Latest build: ${st}`;
+      oryxRunBadge.className = "badge " + (st === "success" ? "ok" : (st === "failure" ? "warn" : ""));
+      lnkOryxActions.href = run.html_url;
+      oryxBuildStatus.innerHTML = `Latest run <code>#${run.run_number}</code> (${st}) — updated ${new Date(run.updated_at).toLocaleString()}.`;
+    } catch (e) {
+      oryxRunBadge.textContent = "Status unavailable";
+    }
+  }
+
+  btnTriggerOryxBuild.addEventListener("click", async () => {
+    btnTriggerOryxBuild.disabled = true;
+    oryxBuildStatus.textContent = "Triggering GitHub Actions workflow...";
+    try {
+      const r = await fetch("/api/oryx/build", { method: "POST" });
+      if (r.ok) {
+        const j = await r.json();
+        oryxBuildStatus.textContent = "Build triggered via local gh CLI! Refreshing status...";
+        setTimeout(refreshOryxRuns, 2500);
+        btnTriggerOryxBuild.disabled = false;
+        return;
+      }
+    } catch {}
+    // Fallback on GitHub Pages: open Actions dispatch page directly
+    window.open("https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml", "_blank", "noopener");
+    oryxBuildStatus.textContent = "Opened GitHub Actions workflow page (run jukebox\\jukebox.cmd locally for 1-click trigger without opening GitHub).";
+    btnTriggerOryxBuild.disabled = false;
+  });
+  btnRefreshOryxRuns.addEventListener("click", refreshOryxRuns);
+
+  // --- Wireless & GIF Studio ---
+  const gifDropzone = document.getElementById("gifDropzone");
+  const gifFileInput = document.getElementById("gifFileInput");
+  const gifMetaBadge = document.getElementById("gifMetaBadge");
+  const gifSizeBadge = document.getElementById("gifSizeBadge");
+  const rngHostCropY = document.getElementById("rngHostCropY");
+  const rngDongleCropY = document.getElementById("rngDongleCropY");
+  const rngGifDelay = document.getElementById("rngGifDelay");
+  const rngGifMaxFrames = document.getElementById("rngGifMaxFrames");
+  const lblHostCropY = document.getElementById("lblHostCropY");
+  const lblDongleCropY = document.getElementById("lblDongleCropY");
+  const lblGifDelay = document.getElementById("lblGifDelay");
+  const lblGifMaxFrames = document.getElementById("lblGifMaxFrames");
+  const btnGifPlayPause = document.getElementById("btnGifPlayPause");
+  const btnPreviewHostRot = document.getElementById("btnPreviewHostRot");
+  const btnPreviewDongleFlip = document.getElementById("btnPreviewDongleFlip");
+  const btnDlHostH = document.getElementById("btnDlHostH");
+  const btnDlDongleH = document.getElementById("btnDlDongleH");
+  const cvsHost = document.getElementById("cvsHostPreview");
+  const cvsDongle = document.getElementById("cvsDonglePreview");
+  const ctxHost = cvsHost.getContext("2d");
+  const ctxDongle = cvsDongle.getContext("2d");
+
+  const localApiBadge = document.getElementById("localApiBadge");
+  const btnRefreshPorts = document.getElementById("btnRefreshPorts");
+  const lblPorts = document.getElementById("lblPorts");
+  const btnFlashHost = document.getElementById("btnFlashHost");
+  const btnFlashDongle = document.getElementById("btnFlashDongle");
+  const wirelessLog = document.getElementById("wirelessLog");
+
+  let decodedFrames = []; // Array of ImageBitmap
+  let playing = true;
+  let frameIdx = 0;
+  let timerId = null;
+  let hostPreviewRot = 0;
+  let donglePreviewFlip = false;
+  let localServerOk = false;
+  let detectedPorts = { hostPort: null, donglePort: null };
+
+  function getSubsampledFrames() {
+    if (!decodedFrames.length) return [];
+    const maxF = parseInt(rngGifMaxFrames.value, 10) || 22;
+    if (decodedFrames.length <= maxF) return decodedFrames;
+    const out = [];
+    for (let i = 0; i < maxF; i++) {
+      const idx = Math.floor((i * decodedFrames.length) / maxF);
+      out.push(decodedFrames[idx]);
+    }
+    return out;
+  }
+
+  function computeCoverCrop(srcW, srcH, dstW, dstH, biasY) {
+    const srcAspect = srcW / srcH;
+    const dstAspect = dstW / dstH;
+    if (srcAspect > dstAspect) {
+      const cropH = srcH;
+      const cropW = Math.round(srcH * dstAspect);
+      return { sx: Math.round((srcW - cropW) * 0.5), sy: 0, sw: cropW, sh: cropH };
+    }
+    const cropW = srcW;
+    const cropH = Math.round(srcW / dstAspect);
+    return { sx: 0, sy: Math.round((srcH - cropH) * biasY), sw: cropW, sh: cropH };
+  }
+
+  function drawEvaHudHost(ctx) {
+    ctx.fillStyle = "#0a080c";
+    ctx.fillRect(0, 0, 240, 16);
+    ctx.fillStyle = "#dc1826";
+    ctx.fillRect(0, 15, 240, 1);
+    ctx.fillStyle = "#ff8200";
+    ctx.font = "bold 9px monospace";
+    ctx.fillText("EVA-02 // MAGI", 6, 11);
+    ctx.fillText("[2.4GHz]", 186, 11);
+
+    ctx.fillStyle = "#dc1826";
+    ctx.fillRect(0, 220, 240, 1);
+    ctx.fillStyle = "#0a080c";
+    ctx.fillRect(0, 221, 240, 19);
+    ctx.fillStyle = "#40f078";
+    ctx.fillText("RF:SYNC | KB:OK", 6, 233);
+  }
+
+  function drawEvaHudDongle(ctx) {
+    ctx.fillStyle = "#0a080c";
+    ctx.fillRect(0, 0, 80, 12);
+    ctx.fillStyle = "#dc1826";
+    ctx.fillRect(0, 11, 80, 1);
+    ctx.fillStyle = "#ff8200";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText("EVA-02 2.4G", 5, 9);
+
+    ctx.fillStyle = "#dc1826";
+    ctx.fillRect(0, 144, 80, 1);
+    ctx.fillStyle = "#0a080c";
+    ctx.fillRect(0, 145, 80, 15);
+    ctx.fillStyle = "#40f078";
+    ctx.fillText("RF | USB |", 4, 155);
+  }
+
+  function renderPreviewFrame() {
+    const frames = getSubsampledFrames();
+    if (!frames.length) return;
+    const bmp = frames[frameIdx % frames.length];
+
+    // Host 240x240 preview
+    ctxHost.save();
+    ctxHost.clearRect(0, 0, 240, 240);
+    ctxHost.translate(120, 120);
+    ctxHost.rotate((hostPreviewRot * Math.PI) / 180);
+    ctxHost.translate(-120, -120);
+    const hc = computeCoverCrop(bmp.width, bmp.height, 240, 204, parseInt(rngHostCropY.value, 10) / 100);
+    ctxHost.imageSmoothingEnabled = false;
+    ctxHost.drawImage(bmp, hc.sx, hc.sy, hc.sw, hc.sh, 0, 16, 240, 204);
+    drawEvaHudHost(ctxHost);
+    ctxHost.restore();
+
+    // Dongle 80x160 preview
+    ctxDongle.save();
+    ctxDongle.clearRect(0, 0, 80, 160);
+    if (donglePreviewFlip) {
+      ctxDongle.translate(40, 80);
+      ctxDongle.rotate(Math.PI);
+      ctxDongle.translate(-40, -80);
+    }
+    const dc = computeCoverCrop(bmp.width, bmp.height, 80, 132, parseInt(rngDongleCropY.value, 10) / 100);
+    ctxDongle.imageSmoothingEnabled = false;
+    ctxDongle.drawImage(bmp, dc.sx, dc.sy, dc.sw, dc.sh, 0, 12, 80, 132);
+    drawEvaHudDongle(ctxDongle);
+    ctxDongle.restore();
+  }
+
+  function restartPreviewTimer() {
+    if (timerId) clearInterval(timerId);
+    const delay = parseInt(rngGifDelay.value, 10) || 80;
+    timerId = setInterval(() => {
+      if (playing && decodedFrames.length > 0) {
+        frameIdx = (frameIdx + 1) % Math.max(1, getSubsampledFrames().length);
+        renderPreviewFrame();
+      }
+    }, delay);
+  }
+
+  async function loadGifFile(file) {
+    decodedFrames.forEach((b) => b.close && b.close());
+    decodedFrames = [];
+    frameIdx = 0;
+
+    const buf = await file.arrayBuffer();
+    if ("ImageDecoder" in window && (file.type === "image/gif" || file.type === "image/webp")) {
+      try {
+        const decoder = new ImageDecoder({ data: buf, type: file.type });
+        await decoder.tracks.ready;
+        const count = decoder.tracks.selectedTrack.frameCount || 1;
+        for (let i = 0; i < count; i++) {
+          const res = await decoder.decode({ frameIndex: i });
+          const bmp = await createImageBitmap(res.image);
+          res.image.close();
+          decodedFrames.push(bmp);
+        }
+        decoder.close();
+      } catch (e) {
+        const bmp = await createImageBitmap(file);
+        decodedFrames.push(bmp);
+      }
+    } else {
+      const bmp = await createImageBitmap(file);
+      decodedFrames.push(bmp);
+    }
+
+    const fCount = decodedFrames.length;
+    gifMetaBadge.textContent = `${file.name} (${decodedFrames[0].width}x${decodedFrames[0].height}, ${fCount}f)`;
+    const usedF = getSubsampledFrames().length;
+    gifSizeBadge.textContent = `Host: ${Math.round((120 * 102 * usedF) / 1024)}KB | Dongle: ${Math.round((80 * 132 * usedF) / 1024)}KB`;
+    btnGifPlayPause.disabled = false;
+    btnDlHostH.disabled = false;
+    btnDlDongleH.disabled = false;
+    updateFlashButtons();
+    renderPreviewFrame();
+    restartPreviewTimer();
+  }
+
+  function buildIndexedHeader(prefix, dstW, dstH, biasY) {
+    const frames = getSubsampledFrames();
+    const delayMs = parseInt(rngGifDelay.value, 10) || 80;
+    const off = document.createElement("canvas");
+    off.width = dstW;
+    off.height = dstH;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.imageSmoothingEnabled = false;
+
+    const allFrames = [];
+    const freq = new Map();
+    for (const bmp of frames) {
+      const c = computeCoverCrop(bmp.width, bmp.height, dstW, dstH, biasY);
+      octx.clearRect(0, 0, dstW, dstH);
+      octx.drawImage(bmp, c.sx, c.sy, c.sw, c.sh, 0, 0, dstW, dstH);
+      const data = octx.getImageData(0, 0, dstW, dstH).data;
+      const px = new Uint16Array(dstW * dstH);
+      for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const rgb565 = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+        const be = ((rgb565 >> 8) & 0xff) | ((rgb565 & 0xff) << 8);
+        px[p] = be;
+        freq.set(be, (freq.get(be) || 0) + 1);
+      }
+      allFrames.push(px);
+    }
+
+    const sorted = Array.from(freq.entries()).sort((a, b) => b[1] - a[1]).slice(0, 256);
+    const palette = new Uint16Array(256);
+    const palR = new Int32Array(256), palG = new Int32Array(256), palB = new Int32Array(256);
+    const palMap = new Map();
+    const pCount = sorted.length;
+    for (let i = 0; i < pCount; i++) {
+      const be = sorted[i][0];
+      palette[i] = be;
+      palMap.set(be, i);
+      const le = ((be >> 8) & 0xff) | ((be & 0xff) << 8);
+      palR[i] = ((le >> 11) & 0x1f) << 3;
+      palG[i] = ((le >> 5) & 0x3f) << 2;
+      palB[i] = (le & 0x1f) << 3;
+    }
+
+    const UP = prefix.toUpperCase();
+    const lines = [
+      "#pragma once",
+      "#include <stdint.h>",
+      "",
+      `#define ${UP}_W ${dstW}`,
+      `#define ${UP}_H ${dstH}`,
+      `#define ${UP}_FRAMES ${frames.length}`,
+      `#define ${UP}_DELAY_MS ${delayMs}`,
+      "",
+      `static const uint16_t ${prefix}_palette[256] = {`,
+    ];
+    for (let i = 0; i < 256; i += 16) {
+      const row = [];
+      for (let j = 0; j < 16; j++) row.push("0x" + palette[i + j].toString(16).toUpperCase().padStart(4, "0"));
+      lines.push("    " + row.join(",") + ",");
+    }
+    lines.push("};", "", `static const uint8_t ${prefix}_frames[${frames.length}][${dstW * dstH}] = {`);
+
+    for (let f = 0; f < frames.length; f++) {
+      lines.push("  {");
+      const px = allFrames[f];
+      let row = [];
+      for (let i = 0; i < px.length; i++) {
+        const be = px[i];
+        let ci = palMap.get(be);
+        if (ci === undefined) {
+          const le = ((be >> 8) & 0xff) | ((be & 0xff) << 8);
+          const r = ((le >> 11) & 0x1f) << 3, g = ((le >> 5) & 0x3f) << 2, b = (le & 0x1f) << 3;
+          let best = 0, bestD = 1e9;
+          for (let p = 0; p < pCount; p++) {
+            const dr = r - palR[p], dg = g - palG[p], db = b - palB[p];
+            const d = dr * dr + dg * dg + db * db;
+            if (d < bestD) { bestD = d; best = p; }
+          }
+          ci = best;
+          palMap.set(be, ci);
+        }
+        row.push("0x" + ci.toString(16).toUpperCase().padStart(2, "0"));
+        if (row.length === 24 || i === px.length - 1) {
+          lines.push("    " + row.join(",") + ",");
+          row = [];
+        }
+      }
+      lines.push("  },");
+    }
+    lines.push("};", "");
+    return lines.join("\n");
+  }
+
+  function downloadText(filename, text) {
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  gifDropzone.addEventListener("click", () => gifFileInput.click());
+  gifDropzone.addEventListener("dragover", (e) => { e.preventDefault(); gifDropzone.classList.add("dragover"); });
+  gifDropzone.addEventListener("dragleave", () => gifDropzone.classList.remove("dragover"));
+  gifDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    gifDropzone.classList.remove("dragover");
+    if (e.dataTransfer.files[0]) loadGifFile(e.dataTransfer.files[0]);
+  });
+  gifFileInput.addEventListener("change", () => {
+    if (gifFileInput.files[0]) loadGifFile(gifFileInput.files[0]);
+  });
+
+  rngHostCropY.addEventListener("input", () => { lblHostCropY.textContent = rngHostCropY.value + "%"; renderPreviewFrame(); });
+  rngDongleCropY.addEventListener("input", () => { lblDongleCropY.textContent = rngDongleCropY.value + "%"; renderPreviewFrame(); });
+  rngGifDelay.addEventListener("input", () => { lblGifDelay.textContent = rngGifDelay.value + "ms"; restartPreviewTimer(); });
+  rngGifMaxFrames.addEventListener("input", () => {
+    lblGifMaxFrames.textContent = rngGifMaxFrames.value;
+    const usedF = getSubsampledFrames().length;
+    if (usedF) gifSizeBadge.textContent = `Host: ${Math.round((120 * 102 * usedF) / 1024)}KB | Dongle: ${Math.round((80 * 132 * usedF) / 1024)}KB`;
+    renderPreviewFrame();
+  });
+
+  btnGifPlayPause.addEventListener("click", () => {
+    playing = !playing;
+    btnGifPlayPause.textContent = playing ? "Pause Preview" : "Play Preview";
+  });
+  btnPreviewHostRot.addEventListener("click", () => {
+    hostPreviewRot = (hostPreviewRot + 90) % 360;
+    btnPreviewHostRot.textContent = `Host Preview: ${hostPreviewRot}\u00B0`;
+    renderPreviewFrame();
+  });
+  btnPreviewDongleFlip.addEventListener("click", () => {
+    donglePreviewFlip = !donglePreviewFlip;
+    btnPreviewDongleFlip.textContent = `Dongle Preview: ${donglePreviewFlip ? 180 : 0}\u00B0`;
+    renderPreviewFrame();
+  });
+
+  btnDlHostH.addEventListener("click", () => {
+    const h = buildIndexedHeader("asuka_host", 120, 102, parseInt(rngHostCropY.value, 10) / 100);
+    downloadText("asuka_host_anim.h", h);
+  });
+  btnDlDongleH.addEventListener("click", () => {
+    const h = buildIndexedHeader("asuka_dongle", 80, 132, parseInt(rngDongleCropY.value, 10) / 100);
+    downloadText("asuka_dongle_anim.h", h);
+  });
+
+  function updateFlashButtons() {
+    btnFlashHost.disabled = !localServerOk;
+    btnFlashDongle.disabled = !localServerOk;
+  }
+
+  async function refreshLocalStatus() {
+    try {
+      const r = await fetch("/api/wireless/status");
+      if (!r.ok) throw new Error("not local");
+      const data = await r.json();
+      localServerOk = !!data.idfAvailable;
+      detectedPorts = data;
+      localApiBadge.textContent = localServerOk ? "Local ESP-IDF Ready" : "Local Server (No ESP-IDF)";
+      localApiBadge.className = "badge " + (localServerOk ? "ok" : "warn");
+      lblPorts.textContent = `Host: ${data.hostPort || "--"} | Dongle: ${data.donglePort || "--"}`;
+      wirelessLog.textContent = `Connected to local jukebox server.\nHost COM: ${data.hostPort || "not plugged in"}\nDongle COM: ${data.donglePort || "not plugged in (hold BOOT)"}`;
+    } catch {
+      localServerOk = false;
+      localApiBadge.textContent = "GitHub Pages Mode (Export .h)";
+      localApiBadge.className = "badge warn";
+      wirelessLog.textContent = "Run jukebox\\jukebox.cmd locally to enable one-click Build & Flash from the browser.\nYou can still preview and download .h files here!";
+    }
+    updateFlashButtons();
+  }
+
+  async function saveAndFlash(target) {
+    btnFlashHost.disabled = true;
+    btnFlashDongle.disabled = true;
+    try {
+      if (decodedFrames.length > 0) {
+        wirelessLog.textContent = `Generating ${target} indexed RGB565 header...`;
+        const content = target === "host"
+          ? buildIndexedHeader("asuka_host", 120, 102, parseInt(rngHostCropY.value, 10) / 100)
+          : buildIndexedHeader("asuka_dongle", 80, 132, parseInt(rngDongleCropY.value, 10) / 100);
+        const saveRes = await fetch("/api/wireless/save-header", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target, content }),
+        });
+        const saveJson = await saveRes.json();
+        if (!saveJson.ok) throw new Error(saveJson.error || "Save failed");
+        wirelessLog.textContent = `Saved ${saveJson.path} (${Math.round(saveJson.bytes / 1024)} KB).\nBuilding & flashing ${target} via ESP-IDF (takes ~25s)...`;
+      } else {
+        wirelessLog.textContent = `Building & flashing current ${target} firmware via ESP-IDF (takes ~25s)...`;
+      }
+
+      const flashRes = await fetch("/api/wireless/flash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target }),
+      });
+      const flashJson = await flashRes.json();
+      wirelessLog.textContent = (flashJson.ok ? `SUCCESS (${flashJson.port})!\n\n` : `FAILED (exit ${flashJson.exitCode}):\n\n`) + (flashJson.output || "");
+    } catch (err) {
+      wirelessLog.textContent = "Error: " + err.message;
+    } finally {
+      updateFlashButtons();
+    }
+  }
+
+  btnRefreshPorts.addEventListener("click", refreshLocalStatus);
+  btnFlashHost.addEventListener("click", () => saveAndFlash("host"));
+  btnFlashDongle.addEventListener("click", () => saveAndFlash("dongle"));
 })();
 </script>
 </body>
