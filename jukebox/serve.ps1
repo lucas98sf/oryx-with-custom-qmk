@@ -4,9 +4,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$htmlPath = Join-Path $PSScriptRoot "index.html"
+$distDir = Join-Path $PSScriptRoot "dist"
+$serveRoot = if (Test-Path -LiteralPath (Join-Path $distDir "index.html")) { $distDir } else { $PSScriptRoot }
+$htmlPath = Join-Path $serveRoot "index.html"
 if (-not (Test-Path -LiteralPath $htmlPath)) {
-    throw "Missing index.html at $htmlPath"
+    throw "Missing index.html at $htmlPath (run 'npm run build' inside jukebox/)"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -210,8 +212,8 @@ try {
                     $reqPath = "/index.html"
                 }
                 $relPath = $reqPath.TrimStart("/") -replace "/", "\"
-                $targetPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $relPath))
-                $rootPrefix = [IO.Path]::GetFullPath($PSScriptRoot)
+                $targetPath = [IO.Path]::GetFullPath((Join-Path $serveRoot $relPath))
+                $rootPrefix = [IO.Path]::GetFullPath($serveRoot)
 
                 if ($reqPath -eq "/favicon.ico" -and -not (Test-Path -LiteralPath $targetPath)) {
                     Send-HttpResponse -Stream $stream -StatusCode 204 -StatusText "No Content" -ContentType "text/plain" -Body $null
@@ -219,6 +221,7 @@ try {
                     $ext = [IO.Path]::GetExtension($targetPath).ToLowerInvariant()
                     $mime = switch ($ext) {
                         ".html"        { "text/html; charset=utf-8" }
+                        ".css"         { "text/css; charset=utf-8" }
                         ".js"          { "application/javascript; charset=utf-8" }
                         ".webmanifest" { "application/manifest+json; charset=utf-8" }
                         ".json"        { "application/json; charset=utf-8" }

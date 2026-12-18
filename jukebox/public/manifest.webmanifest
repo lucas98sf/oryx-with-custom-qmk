@@ -1,0 +1,24 @@
+{
+  "name": "Moonlander MIDI & MP3 Jukebox",
+  "short_name": "Moonlander Jukebox",
+  "description": "Play MIDI/MP3 songs on your ZSA Moonlander over WebHID and manage 10 persistent Flash key slots.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c0a14",
+  "theme_color": "#0c0a14",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

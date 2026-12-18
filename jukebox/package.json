@@ -1,0 +1,14 @@
+{
+  "name": "moonlander-eva02-studio",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 8765",
+    "build": "vite build",
+    "preview": "vite preview --port 8765"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

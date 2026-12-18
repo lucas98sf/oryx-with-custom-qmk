@@ -27,11 +27,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Stage Jukebox web assets
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install & Build Vite app
+        working-directory: jukebox
         run: |
-          mkdir -p _site
-          cp jukebox/index.html jukebox/manifest.webmanifest jukebox/sw.js jukebox/icon-192.png jukebox/icon-512.png _site/
-          touch _site/.nojekyll
+          npm install
+          npm run build
+          touch dist/.nojekyll
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -39,7 +45,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "_site"
+          path: "jukebox/dist"
 
       - name: Deploy to GitHub Pages
         id: deployment
