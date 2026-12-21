@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "esp_log.h"
+#include "freertos/portmacro.h"
 #include "freertos/task.h"
 #include "usb/hid_host.h"
 #include "usb/hid_usage_keyboard.h"
@@ -16,21 +17,25 @@ typedef enum {
     IFACE_KIND_SHARED_MOUSE = 3, /* QMK Shared EP: Report ID 0x02 = Mouse */
 } iface_kind_t;
 
+typedef enum {
+    CTRL_MSG_CONNECTED  = 1,
+    CTRL_MSG_FLUSH_LEDS = 2,
+} ctrl_msg_type_t;
+
+typedef struct {
+    ctrl_msg_type_t          type;
+    hid_host_device_handle_t handle;
+} ctrl_msg_t;
+
 static QueueHandle_t s_evt_queue = NULL;
+static QueueHandle_t s_ctrl_queue = NULL;
 static usb_hid_conn_cb_t s_conn_cb = NULL;
+
+static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 static hid_host_device_handle_t s_kbd_handle = NULL;
 static uint8_t s_pc_led_mask = 0;
 static bool s_eco_led_on = false;
-
-static esp_err_t flush_kbd_leds(void)
-{
-    if (!s_kbd_handle) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    uint8_t out = (uint8_t)((s_pc_led_mask & 0x0F) | (s_eco_led_on ? 0x10 : 0x00));
-    return hid_class_request_set_report(
-        s_kbd_handle, HID_REPORT_TYPE_OUTPUT, 0, &out, sizeof(out));
-}
+static bool s_led_flush_queued = false;
 
 static void push_evt(const hid_input_evt_t *evt)
 {
@@ -39,6 +44,77 @@ static void push_evt(const hid_input_evt_t *evt)
         hid_input_evt_t dropped;
         xQueueReceive(s_evt_queue, &dropped, 0);
         xQueueSend(s_evt_queue, evt, 0);
+    }
+}
+
+static esp_err_t queue_led_flush(void)
+{
+    if (!s_ctrl_queue) {
+        return ESP_OK; /* State saved; flushed automatically once keyboard connects */
+    }
+
+    bool should_send = false;
+    portENTER_CRITICAL(&s_state_mux);
+    if (!s_led_flush_queued) {
+        s_led_flush_queued = true;
+        should_send = true;
+    }
+    portEXIT_CRITICAL(&s_state_mux);
+
+    if (!should_send) {
+        return ESP_OK;
+    }
+
+    const ctrl_msg_t msg = {
+        .type = CTRL_MSG_FLUSH_LEDS,
+        .handle = NULL,
+    };
+    if (xQueueSend(s_ctrl_queue, &msg, 0) != pdTRUE) {
+        portENTER_CRITICAL(&s_state_mux);
+        s_led_flush_queued = false;
+        portEXIT_CRITICAL(&s_state_mux);
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+static void flush_kbd_leds_now(void)
+{
+    hid_host_device_handle_t hdl = NULL;
+    uint8_t out = 0;
+    bool eco_on = false;
+
+    portENTER_CRITICAL(&s_state_mux);
+    s_led_flush_queued = false;
+    hdl = s_kbd_handle;
+    eco_on = s_eco_led_on;
+    out = (uint8_t)((s_pc_led_mask & 0x0F) | (eco_on ? 0x10 : 0x00));
+    portEXIT_CRITICAL(&s_state_mux);
+
+    if (!hdl) {
+        return;
+    }
+
+    esp_err_t err = hid_class_request_set_report(
+        hdl, HID_REPORT_TYPE_OUTPUT, 0, &out, sizeof(out));
+    if (err != ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        portENTER_CRITICAL(&s_state_mux);
+        hdl = s_kbd_handle;
+        eco_on = s_eco_led_on;
+        out = (uint8_t)((s_pc_led_mask & 0x0F) | (eco_on ? 0x10 : 0x00));
+        portEXIT_CRITICAL(&s_state_mux);
+        if (!hdl) {
+            return;
+        }
+        err = hid_class_request_set_report(
+            hdl, HID_REPORT_TYPE_OUTPUT, 0, &out, sizeof(out));
+    }
+
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "SET_REPORT keyboard LEDs=0x%02X (eco=%d)", out, eco_on ? 1 : 0);
+    } else {
+        ESP_LOGW(TAG, "SET_REPORT keyboard LEDs=0x%02X failed: %s", out, esp_err_to_name(err));
     }
 }
 
@@ -97,10 +173,17 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
             break;
         }
 
-        case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
+        case HID_HOST_INTERFACE_EVENT_DISCONNECTED: {
             ESP_LOGI(TAG, "USB HID interface disconnected (kind=%d)", (int)kind);
+            bool was_kbd = false;
+            portENTER_CRITICAL(&s_state_mux);
             if (s_kbd_handle == hid_device_handle) {
                 s_kbd_handle = NULL;
+                was_kbd = true;
+            }
+            portEXIT_CRITICAL(&s_state_mux);
+
+            if (was_kbd) {
                 hid_input_evt_t empty = { .type = HID_EVT_KBD };
                 push_evt(&empty);
                 if (s_conn_cb) {
@@ -109,6 +192,7 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
             }
             ESP_ERROR_CHECK_WITHOUT_ABORT(hid_host_device_close(hid_device_handle));
             break;
+        }
 
         case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR:
             ESP_LOGW(TAG, "USB HID transfer error (kind=%d)", (int)kind);
@@ -119,15 +203,8 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
     }
 }
 
-static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
-                                     const hid_host_driver_event_t event,
-                                     void *arg)
+static void handle_interface_connected(hid_host_device_handle_t hid_device_handle)
 {
-    (void)arg;
-    if (event != HID_HOST_DRIVER_EVENT_CONNECTED) {
-        return;
-    }
-
     hid_host_dev_params_t dev_params = {0};
     if (hid_host_device_get_params(hid_device_handle, &dev_params) != ESP_OK) {
         ESP_LOGW(TAG, "Failed to query HID device params");
@@ -161,12 +238,15 @@ static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
     }
 
     if (kind == IFACE_KIND_KBD) {
-        /* Force standard 8-byte Boot Protocol so keyboard reports are uniform even if QMK NKRO is active */
+        /* Safe here because usb_hid_ctrl_task is separate from the USB HID Host event task */
         err = hid_class_request_set_protocol(hid_device_handle, HID_REPORT_PROTOCOL_BOOT);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "SET_PROTOCOL(BOOT) returned %s (continuing)", esp_err_to_name(err));
         }
-        (void)hid_class_request_set_idle(hid_device_handle, 0, 0);
+        err = hid_class_request_set_idle(hid_device_handle, 0, 0);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "SET_IDLE(0) returned %s (continuing)", esp_err_to_name(err));
+        }
     }
 
     err = hid_host_device_start(hid_device_handle);
@@ -177,7 +257,10 @@ static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
     }
 
     if (kind == IFACE_KIND_KBD) {
+        portENTER_CRITICAL(&s_state_mux);
         s_kbd_handle = hid_device_handle;
+        portEXIT_CRITICAL(&s_state_mux);
+
         char serial_ascii[HID_STR_DESC_MAX_LENGTH + 1] = {0};
         hid_host_dev_info_t info = {0};
         if (hid_host_get_device_info(hid_device_handle, &info) == ESP_OK) {
@@ -187,15 +270,53 @@ static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
             }
         }
         ESP_LOGI(TAG, "USB Boot Keyboard ready (serial='%s')", serial_ascii);
-        if (s_eco_led_on) {
-            (void)flush_kbd_leds();
-        }
         if (s_conn_cb) {
             s_conn_cb(true, serial_ascii[0] ? serial_ascii : NULL);
         }
+        flush_kbd_leds_now();
     } else {
         ESP_LOGI(TAG, "USB Mouse / Shared HID interface ready (iface=%u, kind=%d)",
                  dev_params.iface_num, (int)kind);
+    }
+}
+
+static void usb_hid_ctrl_task(void *arg)
+{
+    (void)arg;
+    ctrl_msg_t msg;
+    while (1) {
+        if (xQueueReceive(s_ctrl_queue, &msg, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        switch (msg.type) {
+            case CTRL_MSG_CONNECTED:
+                handle_interface_connected(msg.handle);
+                break;
+            case CTRL_MSG_FLUSH_LEDS:
+                flush_kbd_leds_now();
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+static void hid_host_device_callback(hid_host_device_handle_t hid_device_handle,
+                                     const hid_host_driver_event_t event,
+                                     void *arg)
+{
+    (void)arg;
+    if (event != HID_HOST_DRIVER_EVENT_CONNECTED || !s_ctrl_queue) {
+        return;
+    }
+
+    /* Never invoke synchronous EP0 class requests inside the HID Host event task */
+    const ctrl_msg_t msg = {
+        .type = CTRL_MSG_CONNECTED,
+        .handle = hid_device_handle,
+    };
+    if (xQueueSend(s_ctrl_queue, &msg, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "HID control queue full, dropping connect event");
     }
 }
 
@@ -203,6 +324,16 @@ esp_err_t usb_hid_host_init(QueueHandle_t report_queue, usb_hid_conn_cb_t conn_c
 {
     s_evt_queue = report_queue;
     s_conn_cb = conn_cb;
+
+    s_ctrl_queue = xQueueCreate(16, sizeof(ctrl_msg_t));
+    if (!s_ctrl_queue) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    BaseType_t ctrl_ok = xTaskCreatePinnedToCore(usb_hid_ctrl_task, "usb_hid_ctrl", 4096, NULL, 5, NULL, 1);
+    if (ctrl_ok != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
 
     const usb_host_config_t host_config = {
         .skip_phy_setup = false,
@@ -231,12 +362,16 @@ esp_err_t usb_hid_host_init(QueueHandle_t report_queue, usb_hid_conn_cb_t conn_c
 
 esp_err_t usb_hid_host_set_leds(uint8_t led_mask)
 {
+    portENTER_CRITICAL(&s_state_mux);
     s_pc_led_mask = led_mask;
-    return flush_kbd_leds();
+    portEXIT_CRITICAL(&s_state_mux);
+    return queue_led_flush();
 }
 
 esp_err_t usb_hid_host_set_eco_led(bool eco_on)
 {
+    portENTER_CRITICAL(&s_state_mux);
     s_eco_led_on = eco_on;
-    return flush_kbd_leds();
+    portEXIT_CRITICAL(&s_state_mux);
+    return queue_led_flush();
 }
