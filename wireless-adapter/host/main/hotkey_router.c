@@ -1,6 +1,7 @@
 #include "hotkey_router.h"
 
 #include <stdbool.h>
+#include <string.h>
 #include "esp_log.h"
 #include "freertos/task.h"
 #include "lcd_ui.h"
@@ -40,6 +41,21 @@ static bool report_contains_key(const hid_kbd_report_t *r, uint8_t usage)
     return false;
 }
 
+#if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
+static void report_remove_key(hid_kbd_report_t *r, uint8_t usage)
+{
+    int dst = 0;
+    for (int src = 0; src < 6; src++) {
+        if (r->keycode[src] != usage) {
+            r->keycode[dst++] = r->keycode[src];
+        }
+    }
+    while (dst < 6) {
+        r->keycode[dst++] = 0;
+    }
+}
+#endif
+
 static bool detect_mode_hotkey(const hid_kbd_report_t *r, adapter_mode_t *out_mode)
 {
 #if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
@@ -73,9 +89,16 @@ static void router_task(void *arg)
 {
     (void)arg;
     hid_input_evt_t evt;
+#if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
     bool prev_rot_host = false;
     bool prev_rot_dongle = false;
     bool prev_eco = false;
+    bool suppress_h = false;
+    bool suppress_d = false;
+    bool suppress_e = false;
+    hid_kbd_report_t last_sent = {0};
+    bool has_last_sent = false;
+#endif
 
     while (1) {
         if (xQueueReceive(s_ctx.queue, &evt, portMAX_DELAY) != pdTRUE) {
@@ -107,38 +130,64 @@ static void router_task(void *arg)
 
 #if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
         bool scrl = report_contains_key(report, HID_KEY_SCROLL_LOCK);
-        bool rot_host = scrl && report_contains_key(report, HID_KEY_H);
-        bool rot_dongle = scrl && report_contains_key(report, HID_KEY_D);
-        bool eco_key = scrl && report_contains_key(report, HID_KEY_E);
+        bool key_h = report_contains_key(report, HID_KEY_H);
+        bool key_d = report_contains_key(report, HID_KEY_D);
+        bool key_e = report_contains_key(report, HID_KEY_E);
 
-        if (rot_host || rot_dongle || eco_key) {
-            if (rot_host && !prev_rot_host) {
-                ESP_LOGI(TAG, "Hotkey ScrollLock+H -> rotate Host LCD");
-                lcd_ui_rotate_next();
-            }
-            if (rot_dongle && !prev_rot_dongle && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
-                ESP_LOGI(TAG, "Hotkey ScrollLock+D -> flip Dongle LCD");
-                transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_FLIP_LCD);
-            }
-            if (eco_key && !prev_eco) {
-                ESP_LOGI(TAG, "Hotkey ScrollLock+E -> toggle Host + Moonlander Eco Mode");
-                lcd_ui_toggle_eco();
-                (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
-            }
-            prev_rot_host = rot_host;
-            prev_rot_dongle = rot_dongle;
-            prev_eco = eco_key;
-            /* Swallow hotkey combo so 'h', 'd', or 'e' is not typed on the PC */
+        bool rot_host = scrl && key_h;
+        bool rot_dongle = scrl && key_d;
+        bool eco_key = scrl && key_e;
+
+        if (rot_host && !prev_rot_host) {
+            ESP_LOGI(TAG, "Hotkey ScrollLock+H -> rotate Host LCD");
+            suppress_h = true;
+            lcd_ui_rotate_next();
+        }
+        if (rot_dongle && !prev_rot_dongle && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+            ESP_LOGI(TAG, "Hotkey ScrollLock+D -> flip Dongle LCD");
+            suppress_d = true;
+            transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_FLIP_LCD);
+        }
+        if (eco_key && !prev_eco) {
+            ESP_LOGI(TAG, "Hotkey ScrollLock+E -> toggle Host + Moonlander Eco Mode");
+            suppress_e = true;
+            lcd_ui_toggle_eco();
+            (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
+        }
+
+        prev_rot_host = rot_host;
+        prev_rot_dongle = rot_dongle;
+        prev_eco = eco_key;
+
+        if (!key_h) suppress_h = false;
+        if (!key_d) suppress_d = false;
+        if (!key_e) suppress_e = false;
+
+        /*
+         * Always strip Scroll Lock (used as our dedicated adapter hotkey modifier)
+         * so it never leaks to the OS and triggers Deskflow/Synergy cursor screen-lock.
+         * Also suppress consumed H/D/E keys until physically released.
+         */
+        hid_kbd_report_t filtered = *report;
+        report_remove_key(&filtered, HID_KEY_SCROLL_LOCK);
+        if (suppress_h) report_remove_key(&filtered, HID_KEY_H);
+        if (suppress_d) report_remove_key(&filtered, HID_KEY_D);
+        if (suppress_e) report_remove_key(&filtered, HID_KEY_E);
+
+        if (has_last_sent && memcmp(&filtered, &last_sent, sizeof(filtered)) == 0) {
             continue;
         }
-        prev_rot_host = false;
-        prev_rot_dongle = false;
-        prev_eco = false;
-#endif
+        last_sent = filtered;
+        has_last_sent = true;
 
+        if (s_ctx.send_kbd_fn) {
+            s_ctx.send_kbd_fn(&filtered);
+        }
+#else
         if (s_ctx.send_kbd_fn) {
             s_ctx.send_kbd_fn(report);
         }
+#endif
     }
 }
 
