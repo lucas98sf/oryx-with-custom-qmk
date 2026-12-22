@@ -3,10 +3,12 @@ idf_component_register(
         "app_main.c"
         "mode_manager.c"
         "usb_hid_host.c"
+        "usb_rawhid_host.c"
         "hotkey_router.c"
         "transport_espnow.c"
         "transport_ble.c"
         "lcd_ui.c"
+        "serial_console.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -14,10 +16,13 @@ idf_component_register(
         nvs_flash
         driver
         esp_lcd
+        esp_partition
+        esp_timer
         esp_wifi
         esp_netif
         esp_event
         bt
         esp_hid
         usb
+        mbedtls
 )

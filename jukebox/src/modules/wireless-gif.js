@@ -172,7 +172,7 @@ export function initWirelessStudio() {
     restartPreviewTimer();
   }
 
-  function buildIndexedHeader(prefix, dstW, dstH, biasY) {
+  function encodeIndexedGif(dstW, dstH, biasY) {
     const frames = getSubsampledFrames();
     const delayMs = parseInt(rngGifDelay.value, 10) || 80;
     const off = document.createElement("canvas");
@@ -214,29 +214,11 @@ export function initWirelessStudio() {
       palB[i] = (le & 0x1f) << 3;
     }
 
-    const UP = prefix.toUpperCase();
-    const lines = [
-      "#pragma once",
-      "#include <stdint.h>",
-      "",
-      `#define ${UP}_W ${dstW}`,
-      `#define ${UP}_H ${dstH}`,
-      `#define ${UP}_FRAMES ${frames.length}`,
-      `#define ${UP}_DELAY_MS ${delayMs}`,
-      "",
-      `static const uint16_t ${prefix}_palette[256] = {`,
-    ];
-    for (let i = 0; i < 256; i += 16) {
-      const row = [];
-      for (let j = 0; j < 16; j++) row.push("0x" + palette[i + j].toString(16).toUpperCase().padStart(4, "0"));
-      lines.push("    " + row.join(",") + ",");
-    }
-    lines.push("};", "", `static const uint8_t ${prefix}_frames[${frames.length}][${dstW * dstH}] = {`);
-
+    const frameSize = dstW * dstH;
+    const indices = new Uint8Array(frames.length * frameSize);
     for (let f = 0; f < frames.length; f++) {
-      lines.push("  {");
       const px = allFrames[f];
-      let row = [];
+      const base = f * frameSize;
       for (let i = 0; i < px.length; i++) {
         const be = px[i];
         let ci = palMap.get(be);
@@ -252,8 +234,67 @@ export function initWirelessStudio() {
           ci = best;
           palMap.set(be, ci);
         }
-        row.push("0x" + ci.toString(16).toUpperCase().padStart(2, "0"));
-        if (row.length === 24 || i === px.length - 1) {
+        indices[base + i] = ci;
+      }
+    }
+
+    return { width: dstW, height: dstH, frames: frames.length, delayMs, palette, indices };
+  }
+
+  function buildZgifBinary(target) {
+    if (!decodedFrames.length) return null;
+    const isHost = target === "host";
+    const enc = encodeIndexedGif(
+      isHost ? 120 : 80,
+      isHost ? 102 : 132,
+      (parseInt(isHost ? rngHostCropY.value : rngDongleCropY.value, 10) || 0) / 100
+    );
+    const hdrSize = 528; // sizeof(wireless_gif_header_t)
+    const out = new Uint8Array(hdrSize + enc.indices.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, 0x4649475a, true); // 'ZGIF'
+    view.setUint16(4, enc.width, true);
+    view.setUint16(6, enc.height, true);
+    view.setUint16(8, enc.frames, true);
+    view.setUint16(10, enc.delayMs, true);
+    view.setUint32(12, 0, true);
+    for (let i = 0; i < 256; i++) {
+      // Palette stored as little-endian uint16_t holding the big-endian RGB565 word
+      view.setUint16(16 + i * 2, enc.palette[i], true);
+    }
+    out.set(enc.indices, hdrSize);
+    return out;
+  }
+
+  function buildIndexedHeader(prefix, dstW, dstH, biasY) {
+    const enc = encodeIndexedGif(dstW, dstH, biasY);
+    const frameSize = enc.width * enc.height;
+    const UP = prefix.toUpperCase();
+    const lines = [
+      "#pragma once",
+      "#include <stdint.h>",
+      "",
+      `#define ${UP}_W ${enc.width}`,
+      `#define ${UP}_H ${enc.height}`,
+      `#define ${UP}_FRAMES ${enc.frames}`,
+      `#define ${UP}_DELAY_MS ${enc.delayMs}`,
+      "",
+      `static const uint16_t ${prefix}_palette[256] = {`,
+    ];
+    for (let i = 0; i < 256; i += 16) {
+      const row = [];
+      for (let j = 0; j < 16; j++) row.push("0x" + enc.palette[i + j].toString(16).toUpperCase().padStart(4, "0"));
+      lines.push("    " + row.join(",") + ",");
+    }
+    lines.push("};", "", `static const uint8_t ${prefix}_frames[${enc.frames}][${frameSize}] = {`);
+
+    for (let f = 0; f < enc.frames; f++) {
+      lines.push("  {");
+      const base = f * frameSize;
+      let row = [];
+      for (let i = 0; i < frameSize; i++) {
+        row.push("0x" + enc.indices[base + i].toString(16).toUpperCase().padStart(2, "0"));
+        if (row.length === 24 || i === frameSize - 1) {
           lines.push("    " + row.join(",") + ",");
           row = [];
         }
@@ -381,5 +422,5 @@ export function initWirelessStudio() {
   btnFlashHost.addEventListener("click", () => saveAndFlash("host"));
   btnFlashDongle.addEventListener("click", () => saveAndFlash("dongle"));
 
-  return { refreshLocalStatus };
+  return { refreshLocalStatus, buildZgifBinary };
 }

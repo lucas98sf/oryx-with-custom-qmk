@@ -1,3 +1,5 @@
+import { flashBinViaWebUsb, isWebUsbSupported } from "./webusb-dfu.js";
+
 export function initOryxPanel() {
   const oryxIframe = document.getElementById("oryxIframe");
   const oryxRevBadge = document.getElementById("oryxRevBadge");
@@ -6,6 +8,10 @@ export function initOryxPanel() {
   const oryxBuildStatus = document.getElementById("oryxBuildStatus");
   const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
   const btnDownloadAndKeymapp = document.getElementById("btnDownloadAndKeymapp");
+  const btnFlashDfuFile = document.getElementById("btnFlashDfuFile");
+  const dfuFileInput = document.getElementById("dfuFileInput");
+  const dfuProgressWrap = document.getElementById("dfuProgressWrap");
+  const dfuProgressBar = document.getElementById("dfuProgressBar");
   const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns");
   const lnkOryxActions = document.getElementById("lnkOryxActions");
   const oryxFrameWrap = document.getElementById("oryxFrameWrap");
@@ -99,6 +105,38 @@ export function initOryxPanel() {
     }
     btnDownloadAndKeymapp.disabled = false;
   });
+
+  if (btnFlashDfuFile && dfuFileInput) {
+    if (!isWebUsbSupported()) {
+      btnFlashDfuFile.disabled = true;
+      btnFlashDfuFile.title = "WebUSB requires Chrome or Edge";
+    }
+    btnFlashDfuFile.addEventListener("click", () => dfuFileInput.click());
+    dfuFileInput.addEventListener("change", async () => {
+      const file = dfuFileInput.files?.[0];
+      dfuFileInput.value = "";
+      if (!file) return;
+      btnFlashDfuFile.disabled = true;
+      if (dfuProgressWrap) dfuProgressWrap.style.display = "block";
+      if (dfuProgressBar) dfuProgressBar.style.width = "0%";
+      try {
+        const buf = await file.arrayBuffer();
+        await flashBinViaWebUsb(buf, {
+          onProgress(pct, label) {
+            if (dfuProgressBar) dfuProgressBar.style.width = `${pct}%`;
+            oryxBuildStatus.textContent = `[DFU ${pct}%] ${label}`;
+          },
+          onLog(line) {
+            oryxBuildStatus.textContent = line;
+          },
+        });
+      } catch (err) {
+        oryxBuildStatus.textContent = "DFU ERROR: " + err.message;
+      } finally {
+        btnFlashDfuFile.disabled = !isWebUsbSupported();
+      }
+    });
+  }
 
   return {
     onActivate() {

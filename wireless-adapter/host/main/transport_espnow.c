@@ -10,11 +10,13 @@
 #include "esp_netif.h"
 #include "esp_now.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "espnow_tx";
 
 static uint8_t s_peer_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static bool s_espnow_ready = false;
 static transport_callbacks_t s_cbs = {0};
 static uint16_t s_seq = 0;
 static bool s_link_ok = false;
@@ -39,7 +41,7 @@ static void espnow_send_cb(const uint8_t *mac_addr, esp_now_send_status_t status
 
 static void espnow_recv_cb(const esp_now_recv_info_t *recv_info, const uint8_t *data, int len)
 {
-    if (!recv_info || !data || len != sizeof(wireless_hid_packet_t)) {
+    if (!recv_info || !data || len < 8) {
         return;
     }
 
@@ -48,8 +50,49 @@ static void espnow_recv_cb(const esp_now_recv_info_t *recv_info, const uint8_t *
         return;
     }
 
-    if (pkt->type == WIRELESS_PKT_LED_REPORT && s_cbs.on_led_update) {
-        s_cbs.on_led_update(pkt->payload.leds);
+    if (recv_info->rx_ctrl && s_cbs.on_rssi_update) {
+        s_cbs.on_rssi_update((int8_t)recv_info->rx_ctrl->rssi);
+    }
+
+    if (!s_link_ok) {
+        s_link_ok = true;
+        if (s_cbs.on_conn_change) {
+            s_cbs.on_conn_change(true);
+        }
+    }
+
+    if (len == (int)sizeof(wireless_hid_packet_t)) {
+        if (pkt->type == WIRELESS_PKT_LED_REPORT && s_cbs.on_led_update) {
+            s_cbs.on_led_update(pkt->payload.leds);
+        }
+    } else if (len == (int)sizeof(wireless_raw_hid_packet_t) && pkt->type == WIRELESS_PKT_RAW_HID) {
+        const wireless_raw_hid_packet_t *rpkt = (const wireless_raw_hid_packet_t *)data;
+        if (s_cbs.on_raw_hid_rx) {
+            s_cbs.on_raw_hid_rx(rpkt->data);
+        }
+    }
+}
+
+static void load_peer_mac_from_nvs_or_kconfig(uint8_t out_mac[6])
+{
+    char nvs_mac[24] = {0};
+    size_t nvs_len = sizeof(nvs_mac);
+    nvs_handle_t h;
+    if (nvs_open("adapter", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, "peer_mac", nvs_mac, &nvs_len) == ESP_OK &&
+            wireless_parse_mac_str(nvs_mac, out_mac) &&
+            !wireless_mac_is_zero(out_mac)) {
+            nvs_close(h);
+            ESP_LOGI(TAG, "Loaded paired Dongle MAC from NVS: %s", nvs_mac);
+            return;
+        }
+        nvs_close(h);
+    }
+
+    if (!wireless_parse_mac_str(CONFIG_HOST_DONGLE_MAC, out_mac) || wireless_mac_is_zero(out_mac)) {
+        ESP_LOGW(TAG, "Invalid CONFIG_HOST_DONGLE_MAC '%s', falling back to broadcast",
+                 CONFIG_HOST_DONGLE_MAC);
+        memset(out_mac, 0xFF, 6);
     }
 }
 
@@ -85,11 +128,7 @@ esp_err_t transport_espnow_init(const transport_callbacks_t *cbs, char mac_str_o
              my_mac[0], my_mac[1], my_mac[2], my_mac[3], my_mac[4], my_mac[5],
              CONFIG_HOST_ESPNOW_CHANNEL);
 
-    if (!wireless_parse_mac_str(CONFIG_HOST_DONGLE_MAC, s_peer_mac)) {
-        ESP_LOGW(TAG, "Invalid CONFIG_HOST_DONGLE_MAC '%s', falling back to broadcast",
-                 CONFIG_HOST_DONGLE_MAC);
-        memset(s_peer_mac, 0xFF, sizeof(s_peer_mac));
-    }
+    load_peer_mac_from_nvs_or_kconfig(s_peer_mac);
 
     ESP_ERROR_CHECK(esp_now_init());
     ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
@@ -101,6 +140,7 @@ esp_err_t transport_espnow_init(const transport_callbacks_t *cbs, char mac_str_o
     peer.ifidx = WIFI_IF_STA;
     peer.encrypt = false;
     ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+    s_espnow_ready = true;
 
     ESP_LOGI(TAG, "ESP-NOW peer configured: %02X:%02X:%02X:%02X:%02X:%02X",
              s_peer_mac[0], s_peer_mac[1], s_peer_mac[2],
@@ -146,6 +186,35 @@ esp_err_t transport_espnow_send_mouse(const wireless_mouse_report_t *report)
     return esp_now_send(s_peer_mac, (const uint8_t *)&pkt, sizeof(pkt));
 }
 
+esp_err_t transport_espnow_send_consumer(uint16_t usage)
+{
+    wireless_hid_packet_t pkt = {
+        .magic = WIRELESS_HID_MAGIC,
+        .version = WIRELESS_HID_PROTO_VER,
+        .type = WIRELESS_PKT_CONSUMER_REPORT,
+        .seq = ++s_seq,
+    };
+    pkt.payload.consumer = usage;
+
+    return esp_now_send(s_peer_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
+esp_err_t transport_espnow_send_raw_hid(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    if (!data || !s_espnow_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    wireless_raw_hid_packet_t pkt = {
+        .magic = WIRELESS_HID_MAGIC,
+        .version = WIRELESS_HID_PROTO_VER,
+        .type = WIRELESS_PKT_RAW_HID,
+        .seq = ++s_seq,
+    };
+    memcpy(pkt.data, data, WIRELESS_RAW_HID_EPSIZE);
+    return esp_now_send(s_peer_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
 esp_err_t transport_espnow_send_cmd(wireless_cmd_t cmd)
 {
     wireless_hid_packet_t pkt = {
@@ -160,5 +229,54 @@ esp_err_t transport_espnow_send_cmd(wireless_cmd_t cmd)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "esp_now_send_cmd(%u) failed: %s", (unsigned)cmd, esp_err_to_name(err));
     }
+    return err;
+}
+
+void transport_espnow_get_peer_mac(char mac_str_out[18])
+{
+    if (!mac_str_out) return;
+    snprintf(mac_str_out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+             s_peer_mac[0], s_peer_mac[1], s_peer_mac[2],
+             s_peer_mac[3], s_peer_mac[4], s_peer_mac[5]);
+}
+
+esp_err_t transport_espnow_set_peer_mac(const char *mac_str)
+{
+    uint8_t new_mac[6] = {0};
+    if (!wireless_parse_mac_str(mac_str, new_mac) || wireless_mac_is_zero(new_mac)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    char canonical[18];
+    snprintf(canonical, sizeof(canonical), "%02X:%02X:%02X:%02X:%02X:%02X",
+             new_mac[0], new_mac[1], new_mac[2], new_mac[3], new_mac[4], new_mac[5]);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("adapter", NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_str(h, "peer_mac", canonical);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (s_espnow_ready) {
+        esp_now_del_peer(s_peer_mac);
+        memcpy(s_peer_mac, new_mac, 6);
+        esp_now_peer_info_t peer = {0};
+        memcpy(peer.peer_addr, s_peer_mac, 6);
+        peer.channel = CONFIG_HOST_ESPNOW_CHANNEL;
+        peer.ifidx = WIFI_IF_STA;
+        peer.encrypt = false;
+        err = esp_now_add_peer(&peer);
+    } else {
+        memcpy(s_peer_mac, new_mac, 6);
+    }
+    ESP_LOGI(TAG, "Updated paired Dongle MAC -> %s", canonical);
     return err;
 }

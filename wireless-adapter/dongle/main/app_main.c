@@ -8,6 +8,7 @@
 #include "nvs_flash.h"
 
 #include "espnow_rx.h"
+#include "serial_console.h"
 #include "status_lcd.h"
 #include "status_led.h"
 #include "usb_hid_device.h"
@@ -26,6 +27,16 @@ static void on_pc_led_update(uint8_t led_mask)
     (void)espnow_rx_send_leds(led_mask);
 }
 
+static void on_usb_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    (void)espnow_rx_send_raw_hid(data);
+}
+
+static void on_espnow_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    (void)usb_hid_device_send_raw_hid(data);
+}
+
 static void on_espnow_cmd(wireless_cmd_t cmd)
 {
     if (cmd == WIRELESS_CMD_DONGLE_FLIP_LCD) {
@@ -41,13 +52,20 @@ static void hid_forward_task(void *arg)
     while (1) {
         if (xQueueReceive(s_report_queue, &evt, portMAX_DELAY) == pdTRUE) {
             s_last_rx_us = esp_timer_get_time();
-            esp_err_t err = (evt.type == HID_EVT_MOUSE)
-                                ? usb_hid_device_send_mouse(&evt.mouse)
-                                : usb_hid_device_send_kbd(&evt.kbd);
+            esp_err_t err = ESP_OK;
+            if (evt.type == HID_EVT_MOUSE) {
+                err = usb_hid_device_send_mouse(&evt.mouse);
+            } else if (evt.type == HID_EVT_CONSUMER) {
+                err = usb_hid_device_send_consumer(evt.consumer);
+            } else {
+                err = usb_hid_device_send_kbd(&evt.kbd);
+            }
             if (err == ESP_ERR_TIMEOUT) {
                 vTaskDelay(pdMS_TO_TICKS(1));
                 if (evt.type == HID_EVT_MOUSE) {
                     (void)usb_hid_device_send_mouse(&evt.mouse);
+                } else if (evt.type == HID_EVT_CONSUMER) {
+                    (void)usb_hid_device_send_consumer(evt.consumer);
                 } else {
                     (void)usb_hid_device_send_kbd(&evt.kbd);
                 }
@@ -59,12 +77,19 @@ static void hid_forward_task(void *arg)
 static void status_ui_task(void *arg)
 {
     (void)arg;
+    uint32_t hb_ticks = 0;
     while (1) {
         bool usb_ok = usb_hid_device_is_mounted();
         int64_t age_ms = (esp_timer_get_time() - s_last_rx_us) / 1000;
         bool link_active = (s_last_rx_us > 0) && (age_ms < 5000);
         uint8_t leds = s_led_mask;
         bool caps_on = (leds & 0x02) != 0;
+
+        /* Send periodic keepalive heartbeat so Host HUD displays live RSSI */
+        if (++hb_ticks >= 15) { /* 15 * 200ms = 3s */
+            hb_ticks = 0;
+            (void)espnow_rx_send_heartbeat();
+        }
 
         /* Update APA102 RGB LED */
         if (!usb_ok) {
@@ -100,18 +125,19 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    /* 2. Create report queue and start TinyUSB Composite Keyboard + Mouse HID device */
+    /* 2. Create report queue and start TinyUSB Composite Kbd + Mouse/Consumer + RawHID + CDC device */
     s_report_queue = xQueueCreate(48, sizeof(hid_input_evt_t));
     ESP_ERROR_CHECK(s_report_queue ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(usb_hid_device_init(on_pc_led_update));
+    ESP_ERROR_CHECK(usb_hid_device_init(on_pc_led_update, on_usb_raw_hid_rx));
 
     /* 3. Start Wi-Fi STA + ESP-NOW receiver */
     char dongle_mac[18] = {0};
-    ESP_ERROR_CHECK(espnow_rx_init(s_report_queue, on_espnow_cmd, dongle_mac));
+    ESP_ERROR_CHECK(espnow_rx_init(s_report_queue, on_espnow_cmd, on_espnow_raw_hid_rx, dongle_mac));
 
-    /* 4. Initialize onboard APA102 LED and ST7735 LCD */
+    /* 4. Initialize onboard APA102 LED, ST7735 LCD, and Web Serial CDC CLI */
     ESP_ERROR_CHECK_WITHOUT_ABORT(status_led_init());
     ESP_ERROR_CHECK_WITHOUT_ABORT(status_lcd_init(dongle_mac));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(serial_console_start(dongle_mac));
 
     /* 5. Start high-priority USB HID forwarder and low-priority status UI task */
     xTaskCreatePinnedToCore(hid_forward_task, "hid_fwd", 3072, NULL, 8, NULL, 1);

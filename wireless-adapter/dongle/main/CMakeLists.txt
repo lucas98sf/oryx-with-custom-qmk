@@ -5,14 +5,17 @@ idf_component_register(
         "espnow_rx.c"
         "status_led.c"
         "status_lcd.c"
+        "serial_console.c"
     INCLUDE_DIRS
         "."
     REQUIRES
         wireless_hid_proto
         nvs_flash
         driver
+        esp_partition
         esp_timer
         esp_wifi
         esp_netif
         esp_event
+        mbedtls
 )

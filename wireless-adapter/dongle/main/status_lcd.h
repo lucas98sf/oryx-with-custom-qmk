@@ -23,6 +23,13 @@ void status_lcd_update(bool usb_mounted, bool link_active, uint8_t led_mask);
  */
 void status_lcd_flip_180(void);
 
+/**
+ * Dynamic GIF partition (`gif_data`) control. Always pause before flash writes.
+ */
+void status_lcd_pause_gif(void);
+void status_lcd_reload_gif(void);
+bool status_lcd_has_custom_gif(void);
+
 #ifdef __cplusplus
 }
 #endif

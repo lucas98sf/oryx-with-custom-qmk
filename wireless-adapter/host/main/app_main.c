@@ -13,8 +13,10 @@
 #include "hotkey_router.h"
 #include "lcd_ui.h"
 #include "mode_manager.h"
+#include "serial_console.h"
 #include "transport.h"
 #include "usb_hid_host.h"
+#include "usb_rawhid_host.h"
 #include "wireless_hid_proto.h"
 
 static const char *TAG = "host_main";
@@ -62,6 +64,21 @@ static void on_radio_led_update(uint8_t led_mask)
     (void)usb_hid_host_set_leds(led_mask);
 }
 
+static void on_radio_rssi_update(int8_t rssi_dbm)
+{
+    lcd_ui_set_rssi(rssi_dbm);
+}
+
+static void on_radio_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    (void)usb_rawhid_host_send(data);
+}
+
+static void on_usb_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    (void)transport_espnow_send_raw_hid(data);
+}
+
 static void on_usb_conn_change(bool connected, const char *serial_str)
 {
     lcd_ui_set_usb_connected(connected, serial_str);
@@ -94,29 +111,38 @@ void app_main(void)
     const transport_callbacks_t cbs = {
         .on_conn_change = on_radio_conn_change,
         .on_led_update  = on_radio_led_update,
+        .on_rssi_update = on_radio_rssi_update,
+        .on_raw_hid_rx  = on_radio_raw_hid_rx,
     };
     char mac_str[18] = {0};
     router_send_fn_t send_kbd_fn = NULL;
     router_send_mouse_fn_t send_mouse_fn = NULL;
+    router_send_consumer_fn_t send_consumer_fn = NULL;
 
     if (mode == ADAPTER_MODE_ESPNOW) {
         ESP_ERROR_CHECK(transport_espnow_init(&cbs, mac_str));
         send_kbd_fn = transport_espnow_send;
         send_mouse_fn = transport_espnow_send_mouse;
+        send_consumer_fn = transport_espnow_send_consumer;
     } else {
         ESP_ERROR_CHECK(transport_ble_init(mode, &cbs, mac_str));
         send_kbd_fn = transport_ble_send;
         send_mouse_fn = transport_ble_send_mouse;
+        send_consumer_fn = transport_ble_send_consumer;
     }
 
     lcd_ui_set_mode(mode, mac_str);
 
-    /* 7. Create report queue, start hotkey router, and bring up USB Host HID */
+    /* 7. Create report queue, start hotkey router, USB Host HID, Raw HID tunnel, and Web Serial CLI */
     QueueHandle_t report_queue = xQueueCreate(32, sizeof(hid_input_evt_t));
     ESP_ERROR_CHECK(report_queue ? ESP_OK : ESP_ERR_NO_MEM);
 
-    ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_kbd_fn, send_mouse_fn));
+    ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_kbd_fn, send_mouse_fn, send_consumer_fn));
     ESP_ERROR_CHECK(usb_hid_host_init(report_queue, on_usb_conn_change));
+    if (mode == ADAPTER_MODE_ESPNOW) {
+        ESP_ERROR_CHECK_WITHOUT_ABORT(usb_rawhid_host_init(on_usb_raw_hid_rx));
+    }
+    ESP_ERROR_CHECK_WITHOUT_ABORT(serial_console_start(mode, mac_str));
 
     ESP_LOGI(TAG, "Moonlander Wireless Host ready in %s mode (%s)",
              adapter_mode_name(mode), mac_str);

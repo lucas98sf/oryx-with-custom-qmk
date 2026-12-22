@@ -1,0 +1,209 @@
+// Direct STM32 DfuSe Flasher over WebUSB (preserves top 10KB Jukebox song slots)
+const STM32_DFU_VID = 0x0483;
+const STM32_DFU_PID = 0xdf11;
+const FLASH_BASE = 0x08000000;
+const PAGE_SIZE = 2048;
+const SONG_SLOTS_START = 0x0803d800; // Top 10KB (0x0803D800 - 0x0803FFFF) preserved
+const MAX_APP_BYTES = SONG_SLOTS_START - FLASH_BASE; // 251,904 bytes
+const TRANSFER_SIZE = 2048;
+
+const DFU_DNLOAD = 1;
+const DFU_GETSTATUS = 3;
+const DFU_CLRSTATUS = 4;
+const DFU_STATE_DFU_IDLE = 2;
+const DFU_STATE_DFU_DNLOAD_IDLE = 5;
+const DFU_STATE_DFU_MANIFEST = 7;
+const DFU_STATE_DFU_MANIFEST_WAIT_RESET = 8;
+const DFU_STATE_DFU_ERROR = 10;
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+// USB DFU 1.1 dwCRC is the UN-INVERTED IEEE CRC-32 accumulator (no final ^ 0xFFFFFFFF)
+function dfuRawCrc32(bytes, end) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < end; i++) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return crc >>> 0;
+}
+
+export function stripDfuSuffix(rawBytes, log = () => {}) {
+  if (rawBytes.length >= 16) {
+    const off = rawBytes.length - 16;
+    const isUfd =
+      rawBytes[off + 8] === 0x55 && // 'U'
+      rawBytes[off + 9] === 0x46 && // 'F'
+      rawBytes[off + 10] === 0x44 && // 'D'
+      rawBytes[off + 11] === 0x10;   // suffix length 16
+    if (isUfd) {
+      const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+      const vid = view.getUint16(off + 4, true);
+      const pid = view.getUint16(off + 2, true);
+      const storedCrc = view.getUint32(off + 12, true);
+      const calcCrc = dfuRawCrc32(rawBytes, rawBytes.length - 4);
+      if (calcCrc !== storedCrc) {
+        throw new Error(`DFU suffix CRC mismatch (0x${calcCrc.toString(16)} != 0x${storedCrc.toString(16)})`);
+      }
+      if (vid !== 0xffff && vid !== 0x3297) {
+        throw new Error(`Unexpected firmware VID 0x${vid.toString(16)} (expected ZSA 0x3297)`);
+      }
+      log(`Stripped valid DFU 1.1 suffix (VID:0x${vid.toString(16)} PID:0x${pid.toString(16)}, CRC OK)`);
+      return rawBytes.subarray(0, off);
+    }
+  }
+  return rawBytes;
+}
+
+export function isWebUsbSupported() {
+  return typeof navigator !== "undefined" && "usb" in navigator;
+}
+
+async function getStatus(dev, iface) {
+  const res = await dev.controlTransferIn(
+    { requestType: "class", recipient: "interface", request: DFU_GETSTATUS, value: 0, index: iface },
+    6
+  );
+  if (res.status !== "ok" || !res.data || res.data.byteLength < 6) {
+    throw new Error(`DFU_GETSTATUS failed (${res.status})`);
+  }
+  const status = res.data.getUint8(0);
+  const pollMs = res.data.getUint8(1) | (res.data.getUint8(2) << 8) | (res.data.getUint8(3) << 16);
+  const state = res.data.getUint8(4);
+  return { status, pollMs, state };
+}
+
+async function clearErrorIfNeeded(dev, iface) {
+  let st = await getStatus(dev, iface);
+  if (st.state === DFU_STATE_DFU_ERROR) {
+    await dev.controlTransferOut({
+      requestType: "class",
+      recipient: "interface",
+      request: DFU_CLRSTATUS,
+      value: 0,
+      index: iface,
+    });
+    st = await getStatus(dev, iface);
+  }
+  return st;
+}
+
+async function dnload(dev, iface, blockNum, data) {
+  const res = await dev.controlTransferOut(
+    { requestType: "class", recipient: "interface", request: DFU_DNLOAD, value: blockNum, index: iface },
+    data
+  );
+  if (res.status !== "ok") {
+    throw new Error(`DFU_DNLOAD block ${blockNum} failed (${res.status})`);
+  }
+  let st = await getStatus(dev, iface);
+  if (st.pollMs > 0) await new Promise((r) => setTimeout(r, st.pollMs));
+  // Poll until transfer finishes processing
+  let guard = 0;
+  while (st.state !== DFU_STATE_DFU_DNLOAD_IDLE && st.state !== DFU_STATE_DFU_IDLE && st.state !== DFU_STATE_DFU_MANIFEST && st.state !== DFU_STATE_DFU_MANIFEST_WAIT_RESET) {
+    if (st.state === DFU_STATE_DFU_ERROR) {
+      throw new Error(`DFU error status=${st.status} during block ${blockNum}`);
+    }
+    if (++guard > 200) throw new Error("DFU status poll timeout");
+    await new Promise((r) => setTimeout(r, Math.max(5, st.pollMs || 10)));
+    st = await getStatus(dev, iface);
+  }
+  return st;
+}
+
+function dfuseCmd(opcode, addr) {
+  const buf = new Uint8Array(5);
+  buf[0] = opcode;
+  new DataView(buf.buffer).setUint32(1, addr, true);
+  return buf;
+}
+
+function findDfuInterface(dev) {
+  for (const alt of dev.configuration.interfaces[0]?.alternates || []) {
+    if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
+      return { iface: 0, alt: alt.alternateSetting };
+    }
+  }
+  for (const intf of dev.configuration.interfaces) {
+    for (const alt of intf.alternates) {
+      if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
+        return { iface: intf.interfaceNumber, alt: alt.alternateSetting };
+      }
+    }
+  }
+  return { iface: 0, alt: 0 };
+}
+
+export async function flashBinViaWebUsb(arrayBuffer, { onProgress = () => {}, onLog = () => {} } = {}) {
+  if (!isWebUsbSupported()) {
+    throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
+  }
+  const raw = new Uint8Array(arrayBuffer);
+  const fw = stripDfuSuffix(raw, onLog);
+  if (fw.length === 0) throw new Error("Firmware file is empty.");
+  if (fw.length > MAX_APP_BYTES) {
+    throw new Error(
+      `Firmware too large (${fw.length} B > ${MAX_APP_BYTES} B limit) — would overwrite Jukebox song slots at 0x0803D800!`
+    );
+  }
+
+  onLog(`Requesting STM32 DFU bootloader (VID 0x0483 / PID 0xDF11)...`);
+  const dev = await navigator.usb.requestDevice({
+    filters: [{ vendorId: STM32_DFU_VID, productId: STM32_DFU_PID }],
+  });
+
+  await dev.open();
+  try {
+    if (!dev.configuration) await dev.selectConfiguration(1);
+    const { iface, alt } = findDfuInterface(dev);
+    await dev.claimInterface(iface);
+    await dev.selectAlternateInterface(iface, alt);
+    await clearErrorIfNeeded(dev, iface);
+
+    // 1. Page-erase ONLY pages covered by firmware (preserves 0x0803D800..0x0803FFFF)
+    const numPages = Math.ceil(fw.length / PAGE_SIZE);
+    onLog(`Erasing ${numPages} × 2KB pages (0x08000000..0x${(FLASH_BASE + numPages * PAGE_SIZE).toString(16).toUpperCase()})...`);
+    onLog(`Preserving Jukebox song slots at 0x0803D800..0x0803FFFF (top 10KB untouched).`);
+    for (let p = 0; p < numPages; p++) {
+      const addr = FLASH_BASE + p * PAGE_SIZE;
+      await dnload(dev, iface, 0, dfuseCmd(0x41, addr)); // ERASE_PAGE
+      onProgress(Math.round(((p + 1) / numPages) * 40), `Erasing page ${p + 1}/${numPages}`);
+    }
+
+    // 2. Program firmware in 2048-byte DfuSe blocks starting at FLASH_BASE
+    onLog(`Writing ${fw.length} bytes...`);
+    const totalBlocks = Math.ceil(fw.length / TRANSFER_SIZE);
+    for (let b = 0; b < totalBlocks; b++) {
+      const off = b * TRANSFER_SIZE;
+      const addr = FLASH_BASE + off;
+      const chunk = fw.subarray(off, Math.min(off + TRANSFER_SIZE, fw.length));
+      await dnload(dev, iface, 0, dfuseCmd(0x21, addr)); // SET_ADDRESS_POINTER
+      await dnload(dev, iface, 2, chunk);
+      onProgress(40 + Math.round(((b + 1) / totalBlocks) * 55), `Writing block ${b + 1}/${totalBlocks}`);
+    }
+
+    // 3. Leave DFU & reboot keyboard into new firmware
+    onLog("Exiting DFU & rebooting Moonlander...");
+    await dnload(dev, iface, 0, dfuseCmd(0x21, FLASH_BASE));
+    await dev.controlTransferOut(
+      { requestType: "class", recipient: "interface", request: DFU_DNLOAD, value: 0, index: iface },
+      new Uint8Array(0)
+    );
+    try {
+      await getStatus(dev, iface);
+    } catch {
+      // Device resets immediately after manifest — expected
+    }
+    onProgress(100, "Flash complete! Keyboard rebooting.");
+    onLog("FLASH OK — Moonlander rebooted with Jukebox slots intact.");
+  } finally {
+    try { await dev.close(); } catch {}
+  }
+}

@@ -44,4 +44,14 @@ menu "Moonlander Wireless Host Configuration"
         help
             On ESP32-S3-USB-OTG, the physical MENU button is GPIO 14 (active low).
 
+    config HOST_AUTO_ECO_TIMEOUT_SEC
+        int "Default Auto-Eco idle sleep timeout in seconds (0 = disabled)"
+        range 0 3600
+        default 300
+        help
+            After this many seconds of no keyboard/mouse/consumer activity,
+            automatically enters Eco mode (LCD off + Moonlander RGB off).
+            Wakes immediately on the next input event. Overridable in NVS
+            via the Web Serial CLI command SET_AUTO_ECO <seconds>.
+
 endmenu

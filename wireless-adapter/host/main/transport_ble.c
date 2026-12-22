@@ -9,6 +9,7 @@
 #include "host/ble_gap.h"
 #include "host/ble_hs.h"
 #include "host/ble_hs_id.h"
+#include "host/ble_store.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "services/gap/ble_svc_gap.h"
@@ -19,11 +20,12 @@ void ble_store_config_init(void);
 
 static const char *TAG = "ble_hid";
 
-#define BLE_HID_REPORT_ID_KBD   1
-#define BLE_HID_REPORT_ID_MOUSE 2
-#define BLE_APPEARANCE_KEYBOARD 0x03C1
+#define BLE_HID_REPORT_ID_KBD      1
+#define BLE_HID_REPORT_ID_MOUSE    2
+#define BLE_HID_REPORT_ID_CONSUMER 3
+#define BLE_APPEARANCE_KEYBOARD    0x03C1
 
-/* Composite HID Report Map: Report ID 1 = Keyboard (8B), Report ID 2 = Mouse (5B) */
+/* Composite HID Report Map: ID 1 = Keyboard (8B), ID 2 = Mouse (5B), ID 3 = Consumer Control (2B) */
 static const uint8_t s_kbd_report_map[] = {
     0x05, 0x01,       /* Usage Page (Generic Desktop) */
     0x09, 0x06,       /* Usage (Keyboard) */
@@ -94,6 +96,20 @@ static const uint8_t s_kbd_report_map[] = {
     0x95, 0x01,       /*     Report Count (1) */
     0x81, 0x06,       /*     Input (Data, Var, Rel) - Pan */
     0xC0,             /*   End Collection */
+    0xC0,             /* End Collection */
+
+    /* Consumer Control (16-bit media usage ID) */
+    0x05, 0x0C,       /* Usage Page (Consumer) */
+    0x09, 0x01,       /* Usage (Consumer Control) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, BLE_HID_REPORT_ID_CONSUMER, /* Report ID (3) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x03, /*   Logical Maximum (0x03FF) */
+    0x19, 0x00,       /*   Usage Minimum (0) */
+    0x2A, 0xFF, 0x03, /*   Usage Maximum (0x03FF) */
+    0x75, 0x10,       /*   Report Size (16) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x00,       /*   Input (Data, Array, Abs) */
     0xC0              /* End Collection */
 };
 
@@ -120,6 +136,8 @@ static esp_hid_device_config_t s_hid_cfg = {
 static esp_hidd_dev_t *s_hid_dev = NULL;
 static transport_callbacks_t s_cbs = {0};
 static bool s_connected = false;
+static bool s_ble_initialized = false;
+static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t s_slot_addr[6] = {0};
 
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
@@ -167,6 +185,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
+                s_conn_handle = event->connect.conn_handle;
                 ESP_LOGI(TAG, "BLE GAP connected (handle=%u)", event->connect.conn_handle);
                 /* Request low-latency connection parameters (7.5ms - 15ms) */
                 struct ble_gap_upd_params upd = {
@@ -184,6 +203,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(TAG, "BLE GAP disconnected (reason=%d)", event->disconnect.reason);
+            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             s_connected = false;
             if (s_cbs.on_conn_change) {
                 s_cbs.on_conn_change(false);
@@ -319,6 +339,7 @@ esp_err_t transport_ble_init(adapter_mode_t slot, const transport_callbacks_t *c
     ble_store_config_init();
 
     nimble_port_freertos_init(nimble_host_task);
+    s_ble_initialized = true;
     ESP_LOGI(TAG, "NimBLE HID initialized for slot %d (%s)", slot_num, s_dev_name);
     return ESP_OK;
 }
@@ -339,4 +360,30 @@ esp_err_t transport_ble_send_mouse(const wireless_mouse_report_t *report)
     }
     return esp_hidd_dev_input_set(
         s_hid_dev, 0, BLE_HID_REPORT_ID_MOUSE, (uint8_t *)report, sizeof(*report));
+}
+
+esp_err_t transport_ble_send_consumer(uint16_t usage)
+{
+    if (!s_hid_dev || !s_connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t data[2] = { (uint8_t)(usage & 0xFF), (uint8_t)((usage >> 8) & 0xFF) };
+    return esp_hidd_dev_input_set(
+        s_hid_dev, 0, BLE_HID_REPORT_ID_CONSUMER, data, sizeof(data));
+}
+
+esp_err_t transport_ble_clear_bonds(void)
+{
+    if (!s_ble_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int rc = ble_store_clear();
+    ESP_LOGW(TAG, "Cleared NimBLE bond store (rc=%d)", rc);
+    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    } else {
+        ble_gap_adv_stop();
+        ble_start_advertising();
+    }
+    return (rc == 0) ? ESP_OK : ESP_FAIL;
 }

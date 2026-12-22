@@ -168,6 +168,11 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
                     evt.mouse.wheel   = (int8_t)data[4];
                     evt.mouse.pan     = (data_len >= 6) ? (int8_t)data[5] : 0;
                     push_evt(&evt);
+                } else if (data_len == 3 && data[0] == 0x03) {
+                    /* QMK Shared Endpoint Consumer Control Report: Report ID 0x03 + uint16_t LE usage */
+                    hid_input_evt_t evt = { .type = HID_EVT_CONSUMER };
+                    evt.consumer = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
+                    push_evt(&evt);
                 }
             }
             break;
@@ -220,7 +225,12 @@ static void handle_interface_connected(hid_host_device_handle_t hid_device_handl
     } else if (dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE && dev_params.proto == HID_PROTOCOL_MOUSE) {
         kind = IFACE_KIND_MOUSE;
     } else if (dev_params.sub_class == 0 && dev_params.proto == 0) {
-        /* Could be QMK Shared Endpoint (Mouse Report ID 0x02) or Raw HID (ignored in callback) */
+        if (dev_params.iface_num == 1) {
+            /* Reserved for dedicated Raw HID client (usb_rawhid_host.c, EP IN 0x83 + OUT 0x04) */
+            ESP_LOGI(TAG, "Skipping iface=%u for dedicated Raw HID host client", dev_params.iface_num);
+            return;
+        }
+        /* QMK Shared Endpoint (Mouse Report ID 0x02, Consumer Control Report ID 0x03) */
         kind = IFACE_KIND_SHARED_MOUSE;
     } else {
         return;

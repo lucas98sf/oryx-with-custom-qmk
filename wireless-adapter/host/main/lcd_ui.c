@@ -11,6 +11,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -45,12 +46,73 @@ static adapter_mode_t s_mode = ADAPTER_MODE_ESPNOW;
 static bool s_radio_conn = false;
 static bool s_usb_conn = false;
 static volatile bool s_anim_paused = false;
-static volatile bool s_eco_mode = false;
+static volatile bool s_manual_eco = false;
+static volatile bool s_idle_eco = false;
+static bool s_rssi_valid = false;
+static int8_t s_rssi_dbm = 0;
 static uint8_t s_rotation = 0; /* 0=0, 1=90, 2=180, 3=270 */
 static char s_mac_str[20] = "--:--:--:--:--:--";
 static char s_kb_oryx[12] = "";
 static char s_kb_qmk[12] = "";
 static uint16_t *s_line_buf = NULL; /* 240 * 16 RGB565 pixels (7.6 KB) */
+
+/* Memory-mapped custom GIF animation from `gif_data` partition */
+static esp_partition_mmap_handle_t s_gif_mmap = 0;
+static const void *s_gif_map_ptr = NULL;
+static const wireless_gif_header_t *s_gif_hdr = NULL;
+static const uint8_t *s_gif_pixels = NULL;
+static bool s_gif_custom = false;
+
+static inline bool lcd_effective_eco(void)
+{
+    return s_manual_eco || s_idle_eco;
+}
+
+static void lcd_unmap_custom_gif_locked(void)
+{
+    if (s_gif_map_ptr) {
+        esp_partition_munmap(s_gif_mmap);
+        s_gif_map_ptr = NULL;
+        s_gif_mmap = 0;
+    }
+    s_gif_hdr = NULL;
+    s_gif_pixels = NULL;
+    s_gif_custom = false;
+}
+
+static void lcd_load_custom_gif_locked(void)
+{
+    lcd_unmap_custom_gif_locked();
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, 0x40, "gif_data");
+    if (!part || part->size <= sizeof(wireless_gif_header_t)) {
+        return;
+    }
+    const void *ptr = NULL;
+    esp_partition_mmap_handle_t handle = 0;
+    if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &ptr, &handle) != ESP_OK || !ptr) {
+        return;
+    }
+    const wireless_gif_header_t *hdr = (const wireless_gif_header_t *)ptr;
+    size_t frame_bytes = (size_t)hdr->width * (size_t)hdr->height;
+    size_t needed = sizeof(wireless_gif_header_t) + frame_bytes * (size_t)hdr->frames;
+    if (hdr->magic == WIRELESS_GIF_MAGIC &&
+        hdr->width > 0 && hdr->width <= HOST_LCD_H_RES &&
+        hdr->height > 0 && hdr->height <= (BOT_BAR_Y - ART_Y) &&
+        hdr->frames >= 1 && hdr->frames <= WIRELESS_GIF_MAX_FRAMES &&
+        hdr->delay_ms >= 10 && hdr->delay_ms <= 5000 &&
+        needed <= part->size) {
+        s_gif_mmap = handle;
+        s_gif_map_ptr = ptr;
+        s_gif_hdr = hdr;
+        s_gif_pixels = (const uint8_t *)ptr + sizeof(wireless_gif_header_t);
+        s_gif_custom = true;
+        ESP_LOGI(TAG, "Loaded custom ZGIF from flash: %ux%u %uF %ums",
+                 hdr->width, hdr->height, hdr->frames, hdr->delay_ms);
+    } else {
+        esp_partition_munmap(handle);
+    }
+}
 
 static void lcd_fill_rect(int x, int y, int w, int h, uint16_t color_be)
 {
@@ -103,30 +165,66 @@ static void lcd_draw_text(int x, int y, const char *text, int scale, uint16_t fg
 
 static void lcd_draw_anim_frame_locked(uint8_t frame_idx)
 {
-    if (!s_panel || !s_line_buf || frame_idx >= ASUKA_HOST_FRAMES) {
+    if (!s_panel || !s_line_buf) {
         return;
     }
 
-    const uint8_t *src = asuka_host_frames[frame_idx];
-    const int src_chunk = 8; /* 8 source rows -> 16 output rows (240x16) */
+    const uint8_t *src = NULL;
+    const uint16_t *pal = NULL;
+    int src_w = ASUKA_HOST_W;
+    int src_h = ASUKA_HOST_H;
+    uint16_t total_frames = ASUKA_HOST_FRAMES;
 
-    for (int sy = 0; sy < ASUKA_HOST_H; sy += src_chunk) {
-        int rows = (sy + src_chunk <= ASUKA_HOST_H) ? src_chunk : (ASUKA_HOST_H - sy);
-        for (int r = 0; r < rows; r++) {
-            const uint8_t *srow = &src[(sy + r) * ASUKA_HOST_W];
-            uint16_t *drow0 = &s_line_buf[(r * 2) * HOST_LCD_H_RES];
-            uint16_t *drow1 = &s_line_buf[(r * 2 + 1) * HOST_LCD_H_RES];
-            for (int sx = 0; sx < ASUKA_HOST_W; sx++) {
-                uint16_t c = asuka_host_palette[srow[sx]];
-                int dx = sx * 2;
-                drow0[dx]     = c;
-                drow0[dx + 1] = c;
-                drow1[dx]     = c;
-                drow1[dx + 1] = c;
+    if (s_gif_custom && s_gif_hdr && s_gif_pixels) {
+        src_w = s_gif_hdr->width;
+        src_h = s_gif_hdr->height;
+        total_frames = s_gif_hdr->frames;
+        pal = s_gif_hdr->palette;
+        uint16_t idx = frame_idx % total_frames;
+        src = s_gif_pixels + (size_t)idx * (size_t)src_w * (size_t)src_h;
+    } else {
+        pal = asuka_host_palette;
+        src = asuka_host_frames[frame_idx % total_frames];
+    }
+
+    if (src_w * 2 <= HOST_LCD_H_RES && src_h * 2 <= (BOT_BAR_Y - ART_Y)) {
+        const int src_chunk = 8; /* 8 source rows -> 16 output rows */
+        int x0 = (HOST_LCD_H_RES - src_w * 2) / 2;
+        int y_base = ART_Y + ((BOT_BAR_Y - ART_Y) - src_h * 2) / 2;
+        for (int sy = 0; sy < src_h; sy += src_chunk) {
+            int rows = (sy + src_chunk <= src_h) ? src_chunk : (src_h - sy);
+            for (int r = 0; r < rows; r++) {
+                const uint8_t *srow = &src[(sy + r) * src_w];
+                uint16_t *drow0 = &s_line_buf[(r * 2) * (src_w * 2)];
+                uint16_t *drow1 = &s_line_buf[(r * 2 + 1) * (src_w * 2)];
+                for (int sx = 0; sx < src_w; sx++) {
+                    uint16_t c = pal[srow[sx]];
+                    int dx = sx * 2;
+                    drow0[dx]     = c;
+                    drow0[dx + 1] = c;
+                    drow1[dx]     = c;
+                    drow1[dx + 1] = c;
+                }
             }
+            int y0 = y_base + sy * 2;
+            esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x0 + src_w * 2, y0 + rows * 2, s_line_buf);
         }
-        int y0 = ART_Y + sy * 2;
-        esp_lcd_panel_draw_bitmap(s_panel, 0, y0, HOST_LCD_H_RES, y0 + rows * 2, s_line_buf);
+    } else {
+        const int chunk_rows = 16;
+        int x0 = (HOST_LCD_H_RES - src_w) / 2;
+        int y_base = ART_Y + ((BOT_BAR_Y - ART_Y) - src_h) / 2;
+        for (int sy = 0; sy < src_h; sy += chunk_rows) {
+            int rows = (sy + chunk_rows <= src_h) ? chunk_rows : (src_h - sy);
+            for (int r = 0; r < rows; r++) {
+                const uint8_t *srow = &src[(sy + r) * src_w];
+                uint16_t *drow = &s_line_buf[r * src_w];
+                for (int sx = 0; sx < src_w; sx++) {
+                    drow[sx] = pal[srow[sx]];
+                }
+            }
+            int y0 = y_base + sy;
+            esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x0 + src_w, y0 + rows, s_line_buf);
+        }
     }
 }
 
@@ -135,22 +233,26 @@ static void lcd_anim_task(void *arg)
     (void)arg;
     uint8_t frame = 0;
     while (1) {
-        if (!s_anim_paused && !s_eco_mode && s_mutex) {
+        uint32_t delay_ms = ASUKA_HOST_DELAY_MS;
+        bool eco = lcd_effective_eco();
+        if (!s_anim_paused && !eco && s_mutex) {
             if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-                if (!s_anim_paused && !s_eco_mode) {
+                if (!s_anim_paused && !lcd_effective_eco()) {
+                    uint16_t total = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->frames : ASUKA_HOST_FRAMES;
+                    delay_ms = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->delay_ms : ASUKA_HOST_DELAY_MS;
                     lcd_draw_anim_frame_locked(frame);
-                    frame = (uint8_t)((frame + 1) % ASUKA_HOST_FRAMES);
+                    frame = (uint8_t)((frame + 1) % total);
                 }
                 xSemaphoreGive(s_mutex);
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(s_eco_mode ? 250 : ASUKA_HOST_DELAY_MS));
+        vTaskDelay(pdMS_TO_TICKS(eco ? 250 : delay_ms));
     }
 }
 
 static void lcd_redraw_hud_locked(void)
 {
-    if (!s_panel || s_eco_mode) return;
+    if (!s_panel || lcd_effective_eco()) return;
 
     /* Evangelion Unit-02 / NERV MAGI palette */
     const uint16_t c_bg      = rgb565_be(10, 8, 12);
@@ -158,7 +260,6 @@ static void lcd_redraw_hud_locked(void)
     const uint16_t c_orange  = rgb565_be(255, 130, 0);
     const uint16_t c_green   = rgb565_be(64, 240, 120);
     const uint16_t c_amber   = rgb565_be(255, 200, 40);
-    const uint16_t c_muted   = rgb565_be(140, 115, 110);
     const uint16_t c_mode    = (s_mode == ADAPTER_MODE_ESPNOW)
                                    ? rgb565_be(255, 145, 20)   /* NERV Orange for 2.4GHz */
                                    : rgb565_be(80, 195, 255);  /* MAGI Cyan for BLE */
@@ -177,24 +278,32 @@ static void lcd_redraw_hud_locked(void)
     lcd_fill_rect(0, BOT_BAR_Y, HOST_LCD_H_RES, 1, c_crimson);
     lcd_fill_rect(0, BOT_BAR_Y + 1, HOST_LCD_H_RES, BOT_BAR_H - 1, c_bg);
 
-    const char *rf_txt = s_radio_conn
-                             ? "RF:OK"
-                             : ((s_mode == ADAPTER_MODE_ESPNOW) ? "RF:RDY" : "RF:BLE");
-    lcd_draw_text(4, BOT_BAR_Y + 6, rf_txt, 1, s_radio_conn ? c_green : c_amber, c_bg);
-    lcd_draw_text(42, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
+    char rf_buf[16];
+    uint16_t rf_color = c_amber;
+    if (s_mode == ADAPTER_MODE_ESPNOW && s_radio_conn && s_rssi_valid) {
+        snprintf(rf_buf, sizeof(rf_buf), "RF:%d", (int)s_rssi_dbm);
+        rf_color = (s_rssi_dbm >= -65) ? c_green : c_amber;
+    } else if (s_radio_conn) {
+        snprintf(rf_buf, sizeof(rf_buf), "RF:OK");
+        rf_color = c_green;
+    } else {
+        snprintf(rf_buf, sizeof(rf_buf), "%s", (s_mode == ADAPTER_MODE_ESPNOW) ? "RF:RDY" : "RF:BLE");
+    }
+    lcd_draw_text(4, BOT_BAR_Y + 6, rf_buf, 1, rf_color, c_bg);
+    lcd_draw_text(46, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
 
     if (!s_usb_conn) {
-        lcd_draw_text(50, BOT_BAR_Y + 6, "KB:WAIT USB...", 1, c_amber, c_bg);
+        lcd_draw_text(54, BOT_BAR_Y + 6, "KB:WAIT USB...", 1, c_amber, c_bg);
     } else if (s_kb_oryx[0] && s_kb_qmk[0]) {
         char ver_buf[36];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s QMK:%s", s_kb_oryx, s_kb_qmk);
-        lcd_draw_text(50, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(54, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else if (s_kb_oryx[0]) {
         char ver_buf[28];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s", s_kb_oryx);
-        lcd_draw_text(50, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(54, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else {
-        lcd_draw_text(50, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
+        lcd_draw_text(54, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
     }
 }
 
@@ -320,14 +429,19 @@ esp_err_t lcd_ui_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, true));
     lcd_apply_rotation_locked(lcd_load_rotation_nvs());
-    s_eco_mode = lcd_load_eco_nvs();
-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, !s_eco_mode));
+    lcd_load_custom_gif_locked();
+    s_manual_eco = lcd_load_eco_nvs();
+    s_idle_eco = false;
+    bool eco = lcd_effective_eco();
+    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, !eco));
 
-    gpio_set_level(HOST_LCD_PIN_BL, s_eco_mode ? 0 : 1);
+    gpio_set_level(HOST_LCD_PIN_BL, eco ? 0 : 1);
 
     /* Low-priority animation task so HID/radio latency is unaffected */
     xTaskCreatePinnedToCore(lcd_anim_task, "lcd_anim", 3072, NULL, 1, NULL, 1);
-    ESP_LOGI(TAG, "ST7789 240x240 EVA-02 Animated HUD initialized (%d frames)", ASUKA_HOST_FRAMES);
+    ESP_LOGI(TAG, "ST7789 240x240 EVA-02 Animated HUD initialized (%s, %u frames)",
+             s_gif_custom ? "custom ZGIF" : "built-in",
+             s_gif_custom && s_gif_hdr ? s_gif_hdr->frames : ASUKA_HOST_FRAMES);
     return ESP_OK;
 }
 
@@ -349,6 +463,23 @@ void lcd_ui_set_radio_connected(bool connected)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (s_radio_conn != connected) {
         s_radio_conn = connected;
+        if (!connected) {
+            s_rssi_valid = false;
+        }
+        lcd_redraw_hud_locked();
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+void lcd_ui_set_rssi(int8_t rssi_dbm)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    int diff = s_rssi_valid ? ((int)rssi_dbm - (int)s_rssi_dbm) : 99;
+    if (diff < 0) diff = -diff;
+    s_rssi_dbm = rssi_dbm;
+    s_rssi_valid = true;
+    if (diff >= 2) {
         lcd_redraw_hud_locked();
     }
     xSemaphoreGive(s_mutex);
@@ -398,6 +529,36 @@ void lcd_ui_show_switching(adapter_mode_t target_mode)
     xSemaphoreGive(s_mutex);
 }
 
+void lcd_ui_show_banner(const char *line1, const char *line2, uint32_t hold_ms)
+{
+    if (!s_mutex || !s_panel || lcd_effective_eco()) return;
+    bool prev_paused = s_anim_paused;
+    s_anim_paused = true;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const uint16_t c_bg      = rgb565_be(12, 6, 8);
+    const uint16_t c_crimson = rgb565_be(220, 24, 38);
+    const uint16_t c_orange  = rgb565_be(255, 130, 0);
+    const uint16_t c_white   = rgb565_be(255, 245, 235);
+
+    lcd_fill_rect(0, 0, HOST_LCD_H_RES, HOST_LCD_V_RES, c_bg);
+    lcd_fill_rect(0, 56, HOST_LCD_H_RES, 4, c_crimson);
+    lcd_fill_rect(0, 176, HOST_LCD_H_RES, 4, c_crimson);
+    if (line1) lcd_draw_text(16, 84, line1, 2, c_orange, c_bg);
+    if (line2) lcd_draw_text(16, 124, line2, 2, c_white, c_bg);
+    xSemaphoreGive(s_mutex);
+    if (hold_ms > 0) {
+        vTaskDelay(pdMS_TO_TICKS(hold_ms));
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_anim_paused = prev_paused;
+    if (!lcd_effective_eco()) {
+        lcd_fill_rect(0, ART_Y, HOST_LCD_H_RES, BOT_BAR_Y - ART_Y, c_bg);
+        lcd_redraw_hud_locked();
+        lcd_draw_anim_frame_locked(0);
+    }
+    xSemaphoreGive(s_mutex);
+}
+
 void lcd_ui_rotate_next(void)
 {
     if (!s_mutex || !s_panel) return;
@@ -405,19 +566,35 @@ void lcd_ui_rotate_next(void)
     uint8_t next = (uint8_t)((s_rotation + 1) & 0x03);
     lcd_apply_rotation_locked(next);
     lcd_save_rotation_nvs(next);
-    if (!s_eco_mode) {
+    if (!lcd_effective_eco()) {
         lcd_redraw_hud_locked();
     }
     xSemaphoreGive(s_mutex);
     ESP_LOGI(TAG, "Host LCD rotated to %d deg", next * 90);
 }
 
+static void lcd_apply_panel_eco_locked(bool eco)
+{
+    if (eco) {
+        gpio_set_level(HOST_LCD_PIN_BL, 0);
+        esp_lcd_panel_disp_on_off(s_panel, false);
+    } else {
+        esp_lcd_panel_disp_on_off(s_panel, true);
+        lcd_fill_rect(0, ART_Y, HOST_LCD_H_RES, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
+        lcd_redraw_hud_locked();
+        lcd_draw_anim_frame_locked(0);
+        gpio_set_level(HOST_LCD_PIN_BL, 1);
+    }
+}
+
 void lcd_ui_toggle_eco(void)
 {
     if (!s_mutex || !s_panel) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    bool next_eco = !s_eco_mode;
-    if (next_eco) {
+    bool was_eff = lcd_effective_eco();
+    bool next_manual = was_eff ? false : true;
+    s_idle_eco = false;
+    if (next_manual) {
         /* Brief confirmation banner before sleeping LCD & backlight */
         const uint16_t c_bg = rgb565_be(10, 8, 12);
         const uint16_t c_gr = rgb565_be(64, 240, 120);
@@ -426,24 +603,62 @@ void lcd_ui_toggle_eco(void)
         xSemaphoreGive(s_mutex);
         vTaskDelay(pdMS_TO_TICKS(450));
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        s_eco_mode = true;
-        gpio_set_level(HOST_LCD_PIN_BL, 0);
-        esp_lcd_panel_disp_on_off(s_panel, false);
+        s_manual_eco = true;
+        lcd_apply_panel_eco_locked(true);
     } else {
-        s_eco_mode = false;
-        esp_lcd_panel_disp_on_off(s_panel, true);
-        lcd_redraw_hud_locked();
-        lcd_draw_anim_frame_locked(0);
-        gpio_set_level(HOST_LCD_PIN_BL, 1);
+        s_manual_eco = false;
+        lcd_apply_panel_eco_locked(false);
     }
-    lcd_save_eco_nvs(s_eco_mode);
+    lcd_save_eco_nvs(s_manual_eco);
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "Host Eco Mode -> %s", s_eco_mode ? "ON (LCD off)" : "OFF (LCD on)");
+    ESP_LOGI(TAG, "Host Manual Eco Mode -> %s", s_manual_eco ? "ON (LCD off)" : "OFF (LCD on)");
+}
+
+void lcd_ui_set_idle_eco(bool idle_eco)
+{
+    if (!s_mutex || !s_panel) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool prev_eff = lcd_effective_eco();
+    s_idle_eco = idle_eco;
+    bool next_eff = lcd_effective_eco();
+    if (prev_eff != next_eff) {
+        lcd_apply_panel_eco_locked(next_eff);
+        ESP_LOGI(TAG, "Host Idle Eco -> %s", next_eff ? "SLEEP" : "WAKE");
+    }
+    xSemaphoreGive(s_mutex);
 }
 
 bool lcd_ui_is_eco(void)
 {
-    return s_eco_mode;
+    return lcd_effective_eco();
+}
+
+void lcd_ui_pause_gif(void)
+{
+    s_anim_paused = true;
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    lcd_unmap_custom_gif_locked();
+    xSemaphoreGive(s_mutex);
+}
+
+void lcd_ui_reload_gif(void)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    lcd_load_custom_gif_locked();
+    s_anim_paused = false;
+    if (!lcd_effective_eco() && s_panel) {
+        lcd_fill_rect(0, ART_Y, HOST_LCD_H_RES, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
+        lcd_redraw_hud_locked();
+        lcd_draw_anim_frame_locked(0);
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+bool lcd_ui_has_custom_gif(void)
+{
+    return s_gif_custom;
 }
 
 #else
@@ -451,10 +666,16 @@ bool lcd_ui_is_eco(void)
 esp_err_t lcd_ui_init(void) { return ESP_OK; }
 void lcd_ui_set_mode(adapter_mode_t mode, const char *mac_str) { (void)mode; (void)mac_str; }
 void lcd_ui_set_radio_connected(bool connected) { (void)connected; }
+void lcd_ui_set_rssi(int8_t rssi_dbm) { (void)rssi_dbm; }
 void lcd_ui_set_usb_connected(bool connected, const char *kb_serial) { (void)connected; (void)kb_serial; }
 void lcd_ui_show_switching(adapter_mode_t target_mode) { (void)target_mode; }
+void lcd_ui_show_banner(const char *line1, const char *line2, uint32_t hold_ms) { (void)line1; (void)line2; (void)hold_ms; }
 void lcd_ui_rotate_next(void) {}
 void lcd_ui_toggle_eco(void) {}
+void lcd_ui_set_idle_eco(bool idle_eco) { (void)idle_eco; }
 bool lcd_ui_is_eco(void) { return false; }
+void lcd_ui_pause_gif(void) {}
+void lcd_ui_reload_gif(void) {}
+bool lcd_ui_has_custom_gif(void) { return false; }
 
 #endif /* CONFIG_HOST_ENABLE_LCD */

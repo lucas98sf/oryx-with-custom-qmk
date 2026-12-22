@@ -8,12 +8,14 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mini_font5x7.h"
 #include "nvs.h"
 #include "sdkconfig.h"
+#include "wireless_hid_proto.h"
 
 static const char *TAG = "dongle_lcd";
 
@@ -46,6 +48,59 @@ static bool s_usb = false;
 static bool s_link = false;
 static uint8_t s_leds = 0;
 static bool s_flipped = false; /* false=0xC8 (upright), true=0x08 (180 deg) */
+static volatile bool s_anim_paused = false;
+
+static esp_partition_mmap_handle_t s_gif_mmap = 0;
+static const void *s_gif_map_ptr = NULL;
+static const wireless_gif_header_t *s_gif_hdr = NULL;
+static const uint8_t *s_gif_pixels = NULL;
+static bool s_gif_custom = false;
+
+static void lcd_unmap_custom_gif_locked(void)
+{
+    if (s_gif_map_ptr) {
+        esp_partition_munmap(s_gif_mmap);
+        s_gif_map_ptr = NULL;
+        s_gif_mmap = 0;
+    }
+    s_gif_hdr = NULL;
+    s_gif_pixels = NULL;
+    s_gif_custom = false;
+}
+
+static void lcd_load_custom_gif_locked(void)
+{
+    lcd_unmap_custom_gif_locked();
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, 0x40, "gif_data");
+    if (!part || part->size <= sizeof(wireless_gif_header_t)) {
+        return;
+    }
+    const void *ptr = NULL;
+    esp_partition_mmap_handle_t handle = 0;
+    if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &ptr, &handle) != ESP_OK || !ptr) {
+        return;
+    }
+    const wireless_gif_header_t *hdr = (const wireless_gif_header_t *)ptr;
+    size_t needed = sizeof(wireless_gif_header_t) +
+                    (size_t)hdr->width * (size_t)hdr->height * (size_t)hdr->frames;
+    if (hdr->magic == WIRELESS_GIF_MAGIC &&
+        hdr->width > 0 && hdr->width <= DONGLE_LCD_W &&
+        hdr->height > 0 && hdr->height <= (BOT_BAR_Y - ART_Y) &&
+        hdr->frames >= 1 && hdr->frames <= WIRELESS_GIF_MAX_FRAMES &&
+        hdr->delay_ms >= 10 && hdr->delay_ms <= 5000 &&
+        needed <= part->size) {
+        s_gif_mmap = handle;
+        s_gif_map_ptr = ptr;
+        s_gif_hdr = hdr;
+        s_gif_pixels = (const uint8_t *)ptr + sizeof(wireless_gif_header_t);
+        s_gif_custom = true;
+        ESP_LOGI(TAG, "Loaded custom ZGIF from flash: %ux%u %uF %ums",
+                 hdr->width, hdr->height, hdr->frames, hdr->delay_ms);
+    } else {
+        esp_partition_munmap(handle);
+    }
+}
 
 static void lcd_cmd(uint8_t cmd)
 {
@@ -127,18 +182,35 @@ static void lcd_draw_text(uint16_t x, uint16_t y, const char *text, uint8_t scal
 
 static void lcd_draw_anim_frame_locked(uint8_t frame_idx)
 {
-    if (!s_spi || !s_chunk_buf || frame_idx >= ASUKA_DONGLE_FRAMES) return;
+    if (!s_spi || !s_chunk_buf) return;
 
-    const uint8_t *src = asuka_dongle_frames[frame_idx];
-    lcd_set_window(0, ART_Y, ASUKA_DONGLE_W - 1, ART_Y + ASUKA_DONGLE_H - 1);
+    int src_w = ASUKA_DONGLE_W;
+    int src_h = ASUKA_DONGLE_H;
+    const uint16_t *pal = asuka_dongle_palette;
+    const uint8_t *src = NULL;
+    uint16_t total = ASUKA_DONGLE_FRAMES;
+
+    if (s_gif_custom && s_gif_hdr && s_gif_pixels) {
+        src_w = s_gif_hdr->width;
+        src_h = s_gif_hdr->height;
+        total = s_gif_hdr->frames;
+        pal = s_gif_hdr->palette;
+        src = s_gif_pixels + (size_t)(frame_idx % total) * (size_t)src_w * (size_t)src_h;
+    } else {
+        src = asuka_dongle_frames[frame_idx % total];
+    }
+
+    uint16_t x0 = (uint16_t)((DONGLE_LCD_W - src_w) / 2);
+    uint16_t y0 = (uint16_t)(ART_Y + ((BOT_BAR_Y - ART_Y) - src_h) / 2);
+    lcd_set_window(x0, y0, (uint16_t)(x0 + src_w - 1), (uint16_t)(y0 + src_h - 1));
 
     const int chunk_rows = 16;
-    for (int row = 0; row < ASUKA_DONGLE_H; row += chunk_rows) {
-        int rows = (row + chunk_rows <= ASUKA_DONGLE_H) ? chunk_rows : (ASUKA_DONGLE_H - row);
-        int count = rows * ASUKA_DONGLE_W;
-        const uint8_t *sptr = &src[row * ASUKA_DONGLE_W];
+    for (int row = 0; row < src_h; row += chunk_rows) {
+        int rows = (row + chunk_rows <= src_h) ? chunk_rows : (src_h - row);
+        int count = rows * src_w;
+        const uint8_t *sptr = &src[row * src_w];
         for (int i = 0; i < count; i++) {
-            s_chunk_buf[i] = asuka_dongle_palette[sptr[i]];
+            s_chunk_buf[i] = pal[sptr[i]];
         }
         lcd_data(s_chunk_buf, (size_t)count * sizeof(uint16_t));
     }
@@ -149,12 +221,17 @@ static void lcd_anim_task(void *arg)
     (void)arg;
     uint8_t frame = 0;
     while (1) {
-        if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-            lcd_draw_anim_frame_locked(frame);
-            frame = (uint8_t)((frame + 1) % ASUKA_DONGLE_FRAMES);
+        uint32_t delay_ms = ASUKA_DONGLE_DELAY_MS;
+        if (!s_anim_paused && s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            if (!s_anim_paused) {
+                uint16_t total = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->frames : ASUKA_DONGLE_FRAMES;
+                delay_ms = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->delay_ms : ASUKA_DONGLE_DELAY_MS;
+                lcd_draw_anim_frame_locked(frame);
+                frame = (uint8_t)((frame + 1) % total);
+            }
             xSemaphoreGive(s_mutex);
         }
-        vTaskDelay(pdMS_TO_TICKS(ASUKA_DONGLE_DELAY_MS));
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
     }
 }
 
@@ -279,6 +356,8 @@ esp_err_t status_lcd_init(const char *dongle_mac)
     lcd_cmd(0x29); /* DISPON */
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    lcd_load_custom_gif_locked();
+    lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
     lcd_redraw_hud_locked();
     lcd_draw_anim_frame_locked(0);
     xSemaphoreGive(s_mutex);
@@ -286,7 +365,9 @@ esp_err_t status_lcd_init(const char *dongle_mac)
     gpio_set_level(DONGLE_LCD_PIN_BL, 0); /* Backlight ON (active LOW) */
 
     xTaskCreatePinnedToCore(lcd_anim_task, "dongle_anim", 3072, NULL, 1, NULL, 0);
-    ESP_LOGI(TAG, "ST7735 80x160 Portrait EVA-02 Animated HUD initialized (%d frames)", ASUKA_DONGLE_FRAMES);
+    ESP_LOGI(TAG, "ST7735 80x160 Portrait EVA-02 Animated HUD initialized (%s, %u frames)",
+             s_gif_custom ? "custom ZGIF" : "built-in",
+             s_gif_custom && s_gif_hdr ? s_gif_hdr->frames : ASUKA_DONGLE_FRAMES);
     return ESP_OK;
 }
 
@@ -310,10 +391,39 @@ void status_lcd_flip_180(void)
     bool next = !s_flipped;
     lcd_apply_orientation_locked(next);
     lcd_save_flip_nvs(next);
+    lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
     lcd_redraw_hud_locked();
     lcd_draw_anim_frame_locked(0);
     xSemaphoreGive(s_mutex);
     ESP_LOGI(TAG, "Dongle LCD flipped -> %s", next ? "180 deg" : "0 deg");
+}
+
+void status_lcd_pause_gif(void)
+{
+    s_anim_paused = true;
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    lcd_unmap_custom_gif_locked();
+    xSemaphoreGive(s_mutex);
+}
+
+void status_lcd_reload_gif(void)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    lcd_load_custom_gif_locked();
+    s_anim_paused = false;
+    if (s_spi) {
+        lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
+        lcd_redraw_hud_locked();
+        lcd_draw_anim_frame_locked(0);
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+bool status_lcd_has_custom_gif(void)
+{
+    return s_gif_custom;
 }
 
 #else
@@ -324,5 +434,8 @@ void status_lcd_update(bool usb_mounted, bool link_active, uint8_t led_mask)
     (void)usb_mounted; (void)link_active; (void)led_mask;
 }
 void status_lcd_flip_180(void) {}
+void status_lcd_pause_gif(void) {}
+void status_lcd_reload_gif(void) {}
+bool status_lcd_has_custom_gif(void) { return false; }
 
 #endif /* CONFIG_DONGLE_ENABLE_LCD */

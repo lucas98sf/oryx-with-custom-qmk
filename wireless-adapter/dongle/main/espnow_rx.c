@@ -8,17 +8,19 @@
 #include "esp_netif.h"
 #include "esp_now.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "espnow_rx";
 
 static QueueHandle_t s_report_queue = NULL;
 static espnow_cmd_cb_t s_cmd_cb = NULL;
+static espnow_rawhid_cb_t s_rawhid_cb = NULL;
 static uint8_t s_allowed_host_mac[6] = {0};
 static bool s_filter_enabled = false;
 static uint8_t s_last_host_mac[6] = {0};
 static bool s_has_host_peer = false;
-static uint16_t s_led_seq = 0;
+static uint16_t s_tx_seq = 0;
 
 static void ensure_host_peer(const uint8_t src_mac[6])
 {
@@ -39,9 +41,19 @@ static void ensure_host_peer(const uint8_t src_mac[6])
     s_has_host_peer = true;
 }
 
+static void push_evt(const hid_input_evt_t *evt)
+{
+    if (!s_report_queue || !evt) return;
+    if (xQueueSend(s_report_queue, evt, 0) != pdTRUE) {
+        hid_input_evt_t dropped;
+        xQueueReceive(s_report_queue, &dropped, 0);
+        xQueueSend(s_report_queue, evt, 0);
+    }
+}
+
 static void espnow_recv_cb(const esp_now_recv_info_t *recv_info, const uint8_t *data, int len)
 {
-    if (!recv_info || !recv_info->src_addr || !data || len != sizeof(wireless_hid_packet_t)) {
+    if (!recv_info || !recv_info->src_addr || !data || len < 8) {
         return;
     }
 
@@ -56,29 +68,46 @@ static void espnow_recv_cb(const esp_now_recv_info_t *recv_info, const uint8_t *
 
     ensure_host_peer(recv_info->src_addr);
 
-    if ((pkt->type == WIRELESS_PKT_KBD_REPORT || pkt->type == WIRELESS_PKT_MOUSE_REPORT) && s_report_queue) {
-        hid_input_evt_t evt = {0};
+    if (len == (int)sizeof(wireless_hid_packet_t)) {
         if (pkt->type == WIRELESS_PKT_KBD_REPORT) {
-            evt.type = HID_EVT_KBD;
+            hid_input_evt_t evt = { .type = HID_EVT_KBD };
             evt.kbd = pkt->payload.kbd;
-        } else {
-            evt.type = HID_EVT_MOUSE;
+            push_evt(&evt);
+        } else if (pkt->type == WIRELESS_PKT_MOUSE_REPORT) {
+            hid_input_evt_t evt = { .type = HID_EVT_MOUSE };
             evt.mouse = pkt->payload.mouse;
+            push_evt(&evt);
+        } else if (pkt->type == WIRELESS_PKT_CONSUMER_REPORT) {
+            hid_input_evt_t evt = { .type = HID_EVT_CONSUMER };
+            evt.consumer = pkt->payload.consumer;
+            push_evt(&evt);
+        } else if (pkt->type == WIRELESS_PKT_CMD && s_cmd_cb) {
+            s_cmd_cb((wireless_cmd_t)pkt->payload.cmd);
         }
-        if (xQueueSend(s_report_queue, &evt, 0) != pdTRUE) {
-            hid_input_evt_t dropped;
-            xQueueReceive(s_report_queue, &dropped, 0);
-            xQueueSend(s_report_queue, &evt, 0);
+    } else if (len == (int)sizeof(wireless_raw_hid_packet_t) && pkt->type == WIRELESS_PKT_RAW_HID) {
+        const wireless_raw_hid_packet_t *rpkt = (const wireless_raw_hid_packet_t *)data;
+        if (s_rawhid_cb) {
+            s_rawhid_cb(rpkt->data);
         }
-    } else if (pkt->type == WIRELESS_PKT_CMD && s_cmd_cb) {
-        s_cmd_cb((wireless_cmd_t)pkt->payload.cmd);
     }
 }
 
-esp_err_t espnow_rx_init(QueueHandle_t report_queue, espnow_cmd_cb_t cmd_cb, char mac_str_out[18])
+static void load_host_mac_filter(void)
 {
-    s_report_queue = report_queue;
-    s_cmd_cb = cmd_cb;
+    char nvs_mac[24] = {0};
+    size_t nvs_len = sizeof(nvs_mac);
+    nvs_handle_t h;
+    if (nvs_open("adapter", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, "peer_mac", nvs_mac, &nvs_len) == ESP_OK &&
+            wireless_parse_mac_str(nvs_mac, s_allowed_host_mac) &&
+            !wireless_mac_is_zero(s_allowed_host_mac)) {
+            nvs_close(h);
+            s_filter_enabled = true;
+            ESP_LOGI(TAG, "Host MAC filter loaded from NVS: %s", nvs_mac);
+            return;
+        }
+        nvs_close(h);
+    }
 
     if (wireless_parse_mac_str(CONFIG_DONGLE_HOST_MAC, s_allowed_host_mac) &&
         !wireless_mac_is_zero(s_allowed_host_mac)) {
@@ -86,8 +115,21 @@ esp_err_t espnow_rx_init(QueueHandle_t report_queue, espnow_cmd_cb_t cmd_cb, cha
         ESP_LOGI(TAG, "Host MAC filter enabled: %s", CONFIG_DONGLE_HOST_MAC);
     } else {
         s_filter_enabled = false;
+        memset(s_allowed_host_mac, 0, sizeof(s_allowed_host_mac));
         ESP_LOGI(TAG, "Host MAC filter disabled (accepting any valid host)");
     }
+}
+
+esp_err_t espnow_rx_init(QueueHandle_t report_queue,
+                         espnow_cmd_cb_t cmd_cb,
+                         espnow_rawhid_cb_t rawhid_cb,
+                         char mac_str_out[18])
+{
+    s_report_queue = report_queue;
+    s_cmd_cb = cmd_cb;
+    s_rawhid_cb = rawhid_cb;
+
+    load_host_mac_filter();
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -114,6 +156,10 @@ esp_err_t espnow_rx_init(QueueHandle_t report_queue, espnow_cmd_cb_t cmd_cb, cha
 
     ESP_ERROR_CHECK(esp_now_init());
     ESP_ERROR_CHECK(esp_now_register_recv_cb(espnow_recv_cb));
+
+    if (s_filter_enabled) {
+        ensure_host_peer(s_allowed_host_mac);
+    }
     return ESP_OK;
 }
 
@@ -127,9 +173,85 @@ esp_err_t espnow_rx_send_leds(uint8_t led_mask)
         .magic = WIRELESS_HID_MAGIC,
         .version = WIRELESS_HID_PROTO_VER,
         .type = WIRELESS_PKT_LED_REPORT,
-        .seq = ++s_led_seq,
+        .seq = ++s_tx_seq,
     };
     pkt.payload.leds = led_mask;
 
     return esp_now_send(s_last_host_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
+esp_err_t espnow_rx_send_raw_hid(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
+{
+    if (!data || !s_has_host_peer) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    wireless_raw_hid_packet_t pkt = {
+        .magic = WIRELESS_HID_MAGIC,
+        .version = WIRELESS_HID_PROTO_VER,
+        .type = WIRELESS_PKT_RAW_HID,
+        .seq = ++s_tx_seq,
+    };
+    memcpy(pkt.data, data, WIRELESS_RAW_HID_EPSIZE);
+    return esp_now_send(s_last_host_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
+esp_err_t espnow_rx_send_heartbeat(void)
+{
+    if (!s_has_host_peer) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    wireless_hid_packet_t pkt = {
+        .magic = WIRELESS_HID_MAGIC,
+        .version = WIRELESS_HID_PROTO_VER,
+        .type = WIRELESS_PKT_HEARTBEAT,
+        .seq = ++s_tx_seq,
+    };
+    return esp_now_send(s_last_host_mac, (const uint8_t *)&pkt, sizeof(pkt));
+}
+
+void espnow_rx_get_peer_mac(char mac_str_out[18])
+{
+    if (!mac_str_out) return;
+    if (s_filter_enabled) {
+        snprintf(mac_str_out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+                 s_allowed_host_mac[0], s_allowed_host_mac[1], s_allowed_host_mac[2],
+                 s_allowed_host_mac[3], s_allowed_host_mac[4], s_allowed_host_mac[5]);
+    } else if (s_has_host_peer) {
+        snprintf(mac_str_out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
+                 s_last_host_mac[0], s_last_host_mac[1], s_last_host_mac[2],
+                 s_last_host_mac[3], s_last_host_mac[4], s_last_host_mac[5]);
+    } else {
+        snprintf(mac_str_out, 18, "00:00:00:00:00:00");
+    }
+}
+
+esp_err_t espnow_rx_set_peer_mac(const char *mac_str)
+{
+    uint8_t new_mac[6] = {0};
+    if (!wireless_parse_mac_str(mac_str, new_mac)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    char canonical[18];
+    snprintf(canonical, sizeof(canonical), "%02X:%02X:%02X:%02X:%02X:%02X",
+             new_mac[0], new_mac[1], new_mac[2], new_mac[3], new_mac[4], new_mac[5]);
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("adapter", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(h, "peer_mac", canonical);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+
+    memcpy(s_allowed_host_mac, new_mac, 6);
+    if (wireless_mac_is_zero(new_mac)) {
+        s_filter_enabled = false;
+    } else {
+        s_filter_enabled = true;
+        ensure_host_peer(s_allowed_host_mac);
+    }
+    ESP_LOGI(TAG, "Updated Host MAC filter -> %s", canonical);
+    return ESP_OK;
 }

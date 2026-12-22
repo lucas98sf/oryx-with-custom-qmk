@@ -1,0 +1,27 @@
+#pragma once
+
+#include <stdint.h>
+#include <esp_err.h>
+#include "wireless_hid_proto.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef void (*usb_rawhid_rx_cb_t)(const uint8_t data[WIRELESS_RAW_HID_EPSIZE]);
+
+/**
+ * Register a dedicated USB Host client to claim Moonlander's Raw HID interface
+ * (class=0x03, sub=0x00, proto=0x00 with 32-byte Interrupt IN + OUT endpoints).
+ * Must be called AFTER usb_host_install() (i.e. after usb_hid_host_init()).
+ */
+esp_err_t usb_rawhid_host_init(usb_rawhid_rx_cb_t rx_cb);
+
+/**
+ * Send a 32-byte Raw HID packet to the attached keyboard over its Interrupt OUT endpoint.
+ */
+esp_err_t usb_rawhid_host_send(const uint8_t data[WIRELESS_RAW_HID_EPSIZE]);
+
+#ifdef __cplusplus
+}
+#endif

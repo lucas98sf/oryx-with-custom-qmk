@@ -1,6 +1,7 @@
 import "./styles/nerv.css";
 import { initMusicJukebox } from "./modules/music-jukebox.js";
 import { initWirelessStudio } from "./modules/wireless-gif.js";
+import { initWirelessSerial } from "./modules/wireless-serial.js";
 import { initOryxPanel } from "./modules/oryx-panel.js";
 
 // --- Theme Switcher (EVA-02 Asuka default / EVA-01 Shinji) ---
@@ -32,6 +33,7 @@ btnToggleTheme.addEventListener("click", () => {
 // --- Initialize Modules ---
 initMusicJukebox();
 const wireless = initWirelessStudio();
+initWirelessSerial({ getZgifBinary: wireless.buildZgifBinary });
 const oryx = initOryxPanel();
 
 // --- Top-Level Navigation Tabs ---

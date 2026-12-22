@@ -1,9 +1,10 @@
 # Target
 CONFIG_IDF_TARGET="esp32s3"
 
-# Flash & Partition (1.5MB app partition to comfortably hold 22-frame animation)
+# Flash & Partition (1.75MB app + 1.5MB gif_data on 4MB flash)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # High-resolution FreeRTOS tick (1ms) for low-latency USB HID & ESP-NOW
 CONFIG_FREERTOS_HZ=1000
@@ -11,5 +12,7 @@ CONFIG_FREERTOS_HZ=1000
 # Bluetooth not needed on PC Dongle
 CONFIG_BT_ENABLED=n
 
-# TinyUSB HID Device (Interface 0 = Boot Keyboard, Interface 1 = Mouse)
-CONFIG_TINYUSB_HID_COUNT=2
+# TinyUSB Device (ITF 0 = Boot Keyboard, ITF 1 = Mouse + Consumer, ITF 2 = Raw HID, ITF 3-4 = CDC)
+CONFIG_TINYUSB_HID_COUNT=3
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=1

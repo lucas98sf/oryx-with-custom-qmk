@@ -9,29 +9,33 @@ Tracked future improvements for the **ZSA Moonlander Wireless Adapter (EVA-02)**
 - **ESP-IDF Components (`wireless-adapter/*/main/idf_component.yml`):**
   - ESP-IDF v5.x uses the **ESP Component Registry** (similar to npm's `package.json` + `dependencies.lock`) for `espressif/esp32_s3_usb_otg`, `espressif/usb_host_hid`, and `espressif/esp_tinyusb`.
   - [ ] Add a helper script (or GitHub Action) to periodically check for newer component versions (`idf.py update-dependencies`) and newer ESP-IDF v5.x point releases.
-  - [ ] Pin and commit `dependencies.lock` once versions are stabilized so builds are 100% reproducible across machines.
+  - [x] Pin and commit `dependencies.lock` once versions are stabilized so builds are 100% reproducible across machines (`espressif/usb_host_hid` upgraded to `^1.3.0`).
 - **QMK Firmware Submodule (`qmk_firmware`):**
   - Currently updated automatically during `fetch-and-build-layout.yml`.
-  - [ ] Add a pre-merge check or automated conflict-resolution test for `WAZaM/keymap.c` (preserving Layer 1 Jukebox slots `PLAY_SLOT_1..10` + `STOP_SONG` when Oryx edits adjacent rows).
+  - [x] Add a post-merge guard in `fetch-and-build-layout.yml` verifying `PLAY_SLOT_1..10`, `STOP_SONG`, `JUKEBOX_CMD_SLOT_READ`, `led_update_user` in `WAZaM/keymap.c` and `LDFLAGS += -Wl,--wrap=raw_hid_receive` in `WAZaM/rules.mk`.
 - **Frontend (`jukebox/package.json`):**
-  - [ ] Optionally enable GitHub Dependabot for `jukebox/package.json` (Vite) and GitHub Actions versions.
+  - [x] Enable GitHub Dependabot (`.github/dependabot.yml`) for `jukebox/package.json` (Vite) and GitHub Actions versions.
 
 ---
 
 ## 2. Wireless Adapter Enhancements (`wireless-adapter/`)
 
-- [ ] **Dynamic GIF Storage (SPIFFS / LittleFS / Dedicated Flash Partition):** Store animated GIF frames in a separate data partition so the web app can upload new GIFs over USB/Wi-Fi without recompiling the ESP-IDF firmware.
+- [x] **Dynamic GIF Storage (Dedicated `gif_data` Flash Partition):** 1.5 MB `gif_data` partition (`0x1D0000`) memory-mapped via `esp_partition_mmap` on both Host and Dongle, uploaded live over Web Serial (`ZGIF` + CRC-32) without recompiling.
 - [x] **Moonlander RGB Sync in Eco Mode (`Scroll Lock + E`):** Host signals Eco Mode to the Moonlander via USB HID LED bit 4 (Kana) and `WAZaM/keymap.c` disables/enables RGB matrix cleanly via `led_update_user`.
-- [ ] **BLE Slot Pairing / Clear-Bond Hotkey:** Add a hotkey (e.g. `Scroll Lock + Backspace`) to clear the active BLE slot's bond so re-pairing to a new device is effortless.
-- [ ] **Dongle MAC Pairing via NVS / Web Serial:** Allow updating the paired Dongle MAC address without rebuilding `host`.
+- [x] **Auto-Eco Idle Sleep Timer:** NVS-configurable idle sleep timer (`SET_AUTO_ECO <sec>`, default `300s`) that powers down Host LCD + Moonlander RGB after inactivity and wakes instantly on any keypress/mouse/consumer input.
+- [x] **Media / Consumer Control Keys over Wireless:** QMK Shared EP Report ID `0x03` forwarded over both ESP-NOW (`WIRELESS_PKT_CONSUMER_REPORT`) and NimBLE HOGP (Report ID `3`).
+- [x] **RSSI Indicator on Host Bottom NERV HUD:** Displays live `RF:-52` (green `>= -65 dBm`, amber otherwise) driven by 3s Dongle heartbeats.
+- [x] **Wireless Jukebox (32-byte Raw HID Tunnel over ESP-NOW):** Dedicated Host USB Host client claims Moonlander Raw HID `IFACE 1` (`EP IN 0x83`/`OUT 0x04`) and tunnels bidirectionally to Dongle TinyUSB Raw HID (`Usage Page 0xFF60`).
+- [x] **BLE Slot Pairing / Clear-Bond Hotkey:** `Scroll Lock + Backspace` (or `CLEAR_BONDS` over Web Serial) clears the NimBLE bond store and restarts advertising.
+- [x] **Dongle/Host MAC Pairing via NVS / Web Serial:** Update paired MAC addresses live via `SET_PEER <mac>` over Web Serial (`jukebox/` Tab 02) with NVS persistence.
 
 ---
 
 ## 3. NERV Web Console & Oryx Pipeline (`jukebox/`)
 
 - [ ] **Automated Oryx Polling (Optional):** Optional scheduled check or local watcher that checks `oryx.zsa.io/graphql` for a new `hashId` and prompts/triggers `fetch-and-build-layout.yml`.
-- [ ] **Direct DFU Flash from `serve.ps1`:** Optionally bundle `wally-cli` or `dfu-util` so clicking Flash in `jukebox.cmd` flashes the Moonlander directly without even opening Keymapp.
-- [ ] **Segmented NERV Range Sliders:** Upgrade range slider tracks with segmented EVA-style bar ticks.
+- [x] **Direct WebUSB STM32 DfuSe Flashing in NERV Studio (`jukebox/`):** Flashes `.bin` files directly from Tab 03 using un-inverted DFU 1.1 CRC-32 suffix stripping and 2 KB page-erase to preserve top 10 KB Jukebox song slots (`0x0803D800–0x0803FFFF`).
+- [x] **Segmented NERV Range Sliders:** Upgraded range slider tracks in `nerv.css` with segmented EVA-style bar ticks.
 
 ---
 

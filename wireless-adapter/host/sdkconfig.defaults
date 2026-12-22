@@ -1,9 +1,10 @@
 # Target
 CONFIG_IDF_TARGET="esp32s3"
 
-# Flash & Partition (fits Wi-Fi + NimBLE + USB Host comfortably on 4MB+ flash)
+# Flash & Partition (fits Wi-Fi + NimBLE + USB Host + 1.5MB gif_data on 4MB+ flash)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # High-resolution FreeRTOS tick (1ms) for low-latency HID polling
 CONFIG_FREERTOS_HZ=1000

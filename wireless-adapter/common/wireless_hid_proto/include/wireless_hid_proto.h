@@ -16,6 +16,26 @@ extern "C" {
 
 #define WIRELESS_HID_MAGIC        0x5A4D  /* 'Z','M' (ZSA Moonlander) */
 #define WIRELESS_HID_PROTO_VER    1
+#define WIRELESS_RAW_HID_EPSIZE   32
+
+/**
+ * Dynamic indexed RGB565 animation header stored in the `gif_data` flash partition.
+ * Total header size: 16 + 512 = 528 bytes, followed by `frames * width * height` uint8_t indices.
+ */
+#define WIRELESS_GIF_MAGIC        0x4649475AUL /* 'Z','G','I','F' little-endian */
+#define WIRELESS_GIF_MAX_FRAMES   120
+
+typedef struct __attribute__((packed)) {
+    uint32_t magic;        /* WIRELESS_GIF_MAGIC */
+    uint16_t width;        /* Frame width in pixels */
+    uint16_t height;       /* Frame height in pixels */
+    uint16_t frames;       /* Number of frames (1..WIRELESS_GIF_MAX_FRAMES) */
+    uint16_t delay_ms;     /* Frame delay in milliseconds */
+    uint32_t reserved;     /* Reserved (0) */
+    uint16_t palette[256]; /* Big-endian RGB565 palette */
+} wireless_gif_header_t;
+
+_Static_assert(sizeof(wireless_gif_header_t) == 528, "wireless_gif_header_t must be 528 bytes");
 
 /**
  * Operating modes persisted in NVS on the Host board.
@@ -68,8 +88,9 @@ _Static_assert(sizeof(wireless_mouse_report_t) == 5, "wireless_mouse_report_t mu
  * Unified local queue event for both Host and Dongle.
  */
 typedef enum {
-    HID_EVT_KBD   = 1,
-    HID_EVT_MOUSE = 2,
+    HID_EVT_KBD      = 1,
+    HID_EVT_MOUSE    = 2,
+    HID_EVT_CONSUMER = 3,
 } hid_evt_type_t;
 
 typedef struct {
@@ -77,6 +98,7 @@ typedef struct {
     union {
         hid_kbd_report_t        kbd;
         wireless_mouse_report_t mouse;
+        uint16_t                consumer;
     };
 } hid_input_evt_t;
 
@@ -84,11 +106,13 @@ typedef struct {
  * ESP-NOW packet types.
  */
 typedef enum {
-    WIRELESS_PKT_KBD_REPORT   = 0x01,  /* Host -> Dongle: 8-byte keyboard report */
-    WIRELESS_PKT_LED_REPORT   = 0x02,  /* Dongle -> Host: 1-byte LED bitmask (Num/Caps/Scroll) */
-    WIRELESS_PKT_HEARTBEAT    = 0x03,  /* Bidirectional keepalive */
-    WIRELESS_PKT_CMD          = 0x04,  /* Host -> Dongle: control command (e.g. LCD flip) */
-    WIRELESS_PKT_MOUSE_REPORT = 0x05,  /* Host -> Dongle: 5-byte mouse report */
+    WIRELESS_PKT_KBD_REPORT      = 0x01,  /* Host -> Dongle: 8-byte keyboard report */
+    WIRELESS_PKT_LED_REPORT      = 0x02,  /* Dongle -> Host: 1-byte LED bitmask (Num/Caps/Scroll) */
+    WIRELESS_PKT_HEARTBEAT       = 0x03,  /* Bidirectional keepalive */
+    WIRELESS_PKT_CMD             = 0x04,  /* Host -> Dongle: control command (e.g. LCD flip) */
+    WIRELESS_PKT_MOUSE_REPORT    = 0x05,  /* Host -> Dongle: 5-byte mouse report */
+    WIRELESS_PKT_CONSUMER_REPORT = 0x06,  /* Host -> Dongle: 2-byte Consumer Control usage ID */
+    WIRELESS_PKT_RAW_HID         = 0x07,  /* Bidirectional: 32-byte Raw HID tunnel (wireless_raw_hid_packet_t) */
 } wireless_pkt_type_t;
 
 typedef enum {
@@ -107,6 +131,7 @@ typedef struct __attribute__((packed)) {
     union {
         hid_kbd_report_t        kbd;
         wireless_mouse_report_t mouse;
+        uint16_t                consumer;
         uint8_t                 leds; /* Bit 0: Num, Bit 1: Caps, Bit 2: Scroll */
         uint8_t                 cmd;  /* wireless_cmd_t */
         uint8_t                 raw[8];
@@ -114,6 +139,20 @@ typedef struct __attribute__((packed)) {
 } wireless_hid_packet_t;
 
 _Static_assert(sizeof(wireless_hid_packet_t) == 16, "wireless_hid_packet_t must be 16 bytes");
+
+/**
+ * On-air ESP-NOW Raw HID tunnel frame (40 bytes total).
+ */
+typedef struct __attribute__((packed)) {
+    uint16_t magic;       /* WIRELESS_HID_MAGIC */
+    uint8_t  version;     /* WIRELESS_HID_PROTO_VER */
+    uint8_t  type;        /* WIRELESS_PKT_RAW_HID */
+    uint16_t seq;         /* Monotonic sequence number */
+    uint8_t  reserved[2];
+    uint8_t  data[WIRELESS_RAW_HID_EPSIZE];
+} wireless_raw_hid_packet_t;
+
+_Static_assert(sizeof(wireless_raw_hid_packet_t) == 40, "wireless_raw_hid_packet_t must be 40 bytes");
 
 /**
  * Parse a "AA:BB:CC:DD:EE:FF" MAC string into a 6-byte array.

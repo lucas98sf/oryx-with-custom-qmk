@@ -266,7 +266,7 @@
             </label>
             <label class="ctrl">
               <span>Max Frames: <span id="lblGifMaxFrames" class="val">22</span></span>
-              <input id="rngGifMaxFrames" type="range" min="1" max="28" value="22" />
+              <input id="rngGifMaxFrames" type="range" min="1" max="100" value="22" />
             </label>
           </div>
 
@@ -331,11 +331,51 @@
               <tr><td><code>Scroll Lock + 1 / 2 / 3</code></td><td>Switch to <strong>BLE Slot 1 / 2 / 3</strong></td></tr>
               <tr><td><code>Scroll Lock + H</code></td><td>Rotate <strong>Host</strong> LCD +90&deg; (0/90/180/270&deg;)</td></tr>
               <tr><td><code>Scroll Lock + D</code></td><td>Flip <strong>Dongle</strong> LCD 180&deg; remotely</td></tr>
-              <tr><td><code>Scroll Lock + E</code></td><td>Toggle <strong>Eco Mode</strong> (Host LCD &amp; GIF sleep)</td></tr>
+              <tr><td><code>Scroll Lock + E</code></td><td>Toggle <strong>Eco Mode</strong> (Host LCD + Moonlander RGB)</td></tr>
+              <tr><td><code>Scroll Lock + Backspace</code></td><td><strong>Clear BLE Bonds</strong> &amp; re-advertise (BLE mode)</td></tr>
+              <tr><td><code>Auto-Eco Idle</code></td><td>Sleeps LCD/RGB after timeout (NVS via Web Serial; wakes on input)</td></tr>
               <tr><td><code>MENU button</code></td><td>Cycle 2.4GHz &rarr; BLE 1 &rarr; BLE 2 &rarr; BLE 3</td></tr>
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>05 // WEB SERIAL CONTROL (PAIRING, AUTO-ECO &amp; LIVE GIF UPLOAD)</span>
+          <div class="btn-row">
+            <span id="serialStatusBadge" class="badge warn">SERIAL: OFF</span>
+            <button id="btnSerialConnect" class="primary sm" type="button">CONNECT SERIAL</button>
+            <button id="btnSerialDisconnect" class="sm" type="button" disabled>DISCONNECT</button>
+          </div>
+        </h2>
+        <div id="serialInfoReadout" class="muted" style="font-family:var(--mono);">Connect Host (CH340K UART) or Dongle (TinyUSB CDC) at 115200 baud — no recompile needed.</div>
+        <div class="controls-grid">
+          <label class="ctrl">
+            <span>Paired Peer MAC</span>
+            <div class="crop-pair">
+              <input id="txtSerialPeerMac" type="text" placeholder="30:ED:A0:05:73:38" maxlength="17" />
+              <button id="btnSerialSetPeer" class="sm" type="button" disabled>SAVE MAC</button>
+            </div>
+          </label>
+          <label class="ctrl">
+            <span>Auto-Eco Timeout (sec, 0=off)</span>
+            <div class="crop-pair">
+              <input id="numSerialAutoEco" type="number" min="0" max="3600" step="30" value="300" />
+              <button id="btnSerialSetAutoEco" class="sm" type="button" disabled>SAVE TIMER</button>
+            </div>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button id="btnSerialInfo" class="sm" type="button" disabled>REFRESH INFO</button>
+          <button id="btnSerialUploadHostGif" class="green sm" type="button" disabled>UPLOAD LIVE GIF (HOST 120&times;102)</button>
+          <button id="btnSerialUploadDongleGif" class="green sm" type="button" disabled>UPLOAD LIVE GIF (DONGLE 80&times;132)</button>
+          <button id="btnSerialClearGif" class="sm" type="button" disabled>RESET BUILT-IN GIF</button>
+          <button id="btnSerialClearBonds" class="amber sm" type="button" disabled>CLEAR BLE BONDS</button>
+          <button id="btnSerialReboot" class="danger sm" type="button" disabled>REBOOT</button>
+        </div>
+        <div id="serialProgressWrap" class="progress-wrap" style="display:none;"><div id="serialProgressBar" class="progress-bar"></div></div>
+        <pre id="serialLog">Web Serial ready (Chrome / Edge).</pre>
       </div>
     </div>
 
@@ -353,6 +393,8 @@
         <div class="btn-row">
           <button id="btnTriggerOryxBuild" class="primary" type="button">TRIGGER CUSTOM QMK BUILD</button>
           <button id="btnDownloadAndKeymapp" class="green" type="button">DOWNLOAD .BIN &amp; OPEN KEYMAPP</button>
+          <button id="btnFlashDfuFile" class="amber" type="button">FLASH .BIN (WEBUSB DFU)</button>
+          <input id="dfuFileInput" type="file" accept=".bin" style="display:none;" />
           <button id="btnRefreshOryxRuns" type="button">REFRESH STATUS</button>
           <a id="lnkOryxActions" href="https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">ACTIONS / DOWNLOAD .BIN</button></a>
           <a href="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">OPEN ORYX TAB</button></a>
@@ -361,7 +403,8 @@
             <input id="rngOryxZoom" type="range" min="55" max="100" step="5" value="75" style="width:92px;" />
           </label>
         </div>
-        <div id="oryxBuildStatus" class="muted" style="font-family:var(--mono);">Edit in Oryx below, save/compile, then trigger your custom QMK merge build.</div>
+        <div id="dfuProgressWrap" class="progress-wrap" style="display:none;"><div id="dfuProgressBar" class="progress-bar"></div></div>
+        <div id="oryxBuildStatus" class="muted" style="font-family:var(--mono);">Edit in Oryx below, save/compile, then trigger your custom QMK merge build (or flash any .bin directly via WebUSB DFU preserving Jukebox slots).</div>
         <div id="oryxFrameWrap" class="oryx-frame-wrap">
           <iframe id="oryxIframe" data-src="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" title="ZSA Oryx Layout WAZaM" allow="hid; usb; clipboard-read; clipboard-write"></iframe>
         </div>

@@ -78,6 +78,33 @@ jobs:
           git merge -Xignore-all-space oryx
           git push
 
+      - name: Verify custom QMK hooks survived merge
+        run: |
+          keymap="${{ github.event.inputs.layout_id }}/keymap.c"
+          rules="${{ github.event.inputs.layout_id }}/rules.mk"
+          fail=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if ! grep -q "PLAY_SLOT_${i}" "$keymap"; then
+              echo "::error::Missing PLAY_SLOT_${i} in ${keymap}"
+              fail=1
+            fi
+          done
+          for sym in STOP_SONG JUKEBOX_CMD_SLOT_READ led_update_user; do
+            if ! grep -q "$sym" "$keymap"; then
+              echo "::error::Missing ${sym} in ${keymap}"
+              fail=1
+            fi
+          done
+          if ! grep -q "Wl,--wrap=raw_hid_receive" "$rules"; then
+            echo "::error::Missing LDFLAGS += -Wl,--wrap=raw_hid_receive in ${rules}"
+            fail=1
+          fi
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::Oryx merge dropped custom QMK hooks — aborting firmware build."
+            exit 1
+          fi
+          echo "All custom QMK hooks verified in ${keymap} and ${rules}."
+
       - name: Update QMK firmware submodule to latest version (${{ steps.download-layout-source.outputs.firmware_version }})
         run: |
           git submodule update --init --remote --depth=1 --no-single-branch
