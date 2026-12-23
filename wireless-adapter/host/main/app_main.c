@@ -28,14 +28,42 @@ static const char *TAG = "host_main";
 #define GPIO_BOOST_EN      13
 #define GPIO_IDEV_LIMIT_EN 17
 
+static int s_host_pwr_src = -1; /* -1=uninit, 0=USB_DEV, 1=BATTERY_BOOST */
+
+static void set_usb_host_power_source(bool use_battery_boost)
+{
+    int target = use_battery_boost ? 1 : 0;
+    if (s_host_pwr_src == target) {
+        return;
+    }
+#if CONFIG_HOST_USE_BSP_USB_POWER
+    bsp_usb_host_power_mode(
+        use_battery_boost ? BSP_USB_HOST_POWER_MODE_BATTERY : BSP_USB_HOST_POWER_MODE_USB_DEV,
+        true);
+#else
+    /* Break-before-make so USB_DEV VBUS and 3.7V->5V boost never contend */
+    gpio_set_level(GPIO_DEV_VBUS_EN, 0);
+    gpio_set_level(GPIO_BOOST_EN, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    if (use_battery_boost) {
+        gpio_set_level(GPIO_BOOST_EN, 1);
+    } else {
+        gpio_set_level(GPIO_DEV_VBUS_EN, 1);
+    }
+#endif
+    s_host_pwr_src = target;
+    ESP_LOGI(TAG, "USB Host 5V rail -> %s",
+             use_battery_boost ? "BATTERY (3.7V->5V boost)" : "USB_DEV");
+}
+
 static void init_board_usb_host_power(void)
 {
 #if CONFIG_HOST_USE_BSP_USB_POWER
-    ESP_LOGI(TAG, "Configuring USB Host mux & 5V power via esp32_s3_usb_otg BSP");
+    ESP_LOGI(TAG, "Configuring USB Host mux via esp32_s3_usb_otg BSP (auto power rail)");
     bsp_usb_mode_select_host();
-    bsp_usb_host_power_mode(BSP_USB_HOST_POWER_MODE_USB_DEV, true);
+    bsp_usb_host_power_mode(BSP_USB_HOST_POWER_MODE_OFF, true);
 #else
-    ESP_LOGI(TAG, "Configuring USB Host mux & 5V power via manual GPIOs (18/12/13/17)");
+    ESP_LOGI(TAG, "Configuring USB Host mux via manual GPIOs 18/12/13/17 (auto power rail)");
     const gpio_config_t out_cfg = {
         .pin_bit_mask = (1ULL << GPIO_USB_SEL) |
                         (1ULL << GPIO_DEV_VBUS_EN) |
@@ -48,10 +76,10 @@ static void init_board_usb_host_power(void)
     };
     ESP_ERROR_CHECK(gpio_config(&out_cfg));
 
-    gpio_set_level(GPIO_BOOST_EN, 0);      /* Keep internal battery boost OFF */
+    gpio_set_level(GPIO_BOOST_EN, 0);      /* Both rails off until initial ADC sample picks source */
+    gpio_set_level(GPIO_DEV_VBUS_EN, 0);
     gpio_set_level(GPIO_USB_SEL, 1);       /* Route USB data to Female HOST port */
     gpio_set_level(GPIO_IDEV_LIMIT_EN, 1); /* Enable 500mA current limit */
-    gpio_set_level(GPIO_DEV_VBUS_EN, 1);   /* Route 5V from power bank to HOST port */
 #endif
 }
 
@@ -109,6 +137,8 @@ static bool s_low_bat_eco_latched = false;
 static void on_power_update(bool usb_powered, uint8_t bat_pct, int bat_mv, int usb_mv)
 {
     (void)usb_mv;
+    bool want_bat_boost = (!usb_powered && bat_mv >= 2500);
+    set_usb_host_power_source(want_bat_boost);
     lcd_ui_set_power(usb_powered, bat_pct, bat_mv);
     if (!usb_powered && bat_mv >= 2500 && bat_pct <= 15) {
         if (!s_low_bat_eco_latched) {
@@ -142,6 +172,9 @@ void app_main(void)
     /* 4. Initialize 1.3" ST7789 LCD status UI & onboard ADC1 battery/USB monitor */
     ESP_ERROR_CHECK_WITHOUT_ABORT(lcd_ui_init());
     ESP_ERROR_CHECK_WITHOUT_ABORT(battery_monitor_start(on_power_update));
+    if (s_host_pwr_src < 0) {
+        set_usb_host_power_source(false);
+    }
     (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
 
     /* 5. Start physical MENU button monitor for reboot-to-switch */
