@@ -4,6 +4,7 @@
 #include <string.h>
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "usb/usb_helpers.h"
@@ -21,6 +22,7 @@ static usb_transfer_t *s_in_xfer = NULL;
 static usb_transfer_t *s_out_xfer = NULL;
 static SemaphoreHandle_t s_out_mutex = NULL;
 static SemaphoreHandle_t s_out_done = NULL;
+static QueueHandle_t s_out_queue = NULL;
 static volatile bool s_ready = false;
 
 static void in_xfer_cb(usb_transfer_t *xfer)
@@ -224,12 +226,46 @@ static void usb_rawhid_task(void *arg)
     }
 }
 
+static void usb_rawhid_out_task(void *arg)
+{
+    (void)arg;
+    uint8_t pkt[WIRELESS_RAW_HID_EPSIZE];
+
+    while (1) {
+        if (xQueueReceive(s_out_queue, pkt, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        if (!s_ready || !s_out_xfer) {
+            continue;
+        }
+        if (xSemaphoreTake(s_out_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+            continue;
+        }
+        if (s_ready && s_out_xfer) {
+            /* Clear stale semaphore token if any */
+            xSemaphoreTake(s_out_done, 0);
+            memcpy(s_out_xfer->data_buffer, pkt, WIRELESS_RAW_HID_EPSIZE);
+            s_out_xfer->num_bytes = WIRELESS_RAW_HID_EPSIZE;
+            esp_err_t err = usb_host_transfer_submit(s_out_xfer);
+            if (err == ESP_OK) {
+                if (xSemaphoreTake(s_out_done, pdMS_TO_TICKS(100)) != pdTRUE) {
+                    ESP_LOGW(TAG, "Raw HID OUT transfer timed out");
+                }
+            } else {
+                ESP_LOGW(TAG, "Raw HID OUT submit failed: %s", esp_err_to_name(err));
+            }
+        }
+        xSemaphoreGive(s_out_mutex);
+    }
+}
+
 esp_err_t usb_rawhid_host_init(usb_rawhid_rx_cb_t rx_cb)
 {
     s_rx_cb = rx_cb;
     s_out_mutex = xSemaphoreCreateMutex();
     s_out_done = xSemaphoreCreateBinary();
-    if (!s_out_mutex || !s_out_done) {
+    s_out_queue = xQueueCreate(16, WIRELESS_RAW_HID_EPSIZE);
+    if (!s_out_mutex || !s_out_done || !s_out_queue) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -247,31 +283,23 @@ esp_err_t usb_rawhid_host_init(usb_rawhid_rx_cb_t rx_cb)
         return err;
     }
 
-    BaseType_t ok = xTaskCreatePinnedToCore(usb_rawhid_task, "usb_rawhid", 4096, NULL, 5, NULL, 0);
-    return (ok == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
+    BaseType_t ok_in = xTaskCreatePinnedToCore(usb_rawhid_task, "usb_rawhid", 4096, NULL, 5, NULL, 0);
+    BaseType_t ok_out = xTaskCreatePinnedToCore(usb_rawhid_out_task, "usb_rawhid_out", 3072, NULL, 6, NULL, 0);
+    return (ok_in == pdPASS && ok_out == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
 esp_err_t usb_rawhid_host_send(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
 {
-    if (!data || !s_ready || !s_out_xfer || !s_out_mutex || !s_out_done) {
+    if (!data || !s_out_queue) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (xSemaphoreTake(s_out_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
     }
-    esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (s_ready && s_out_xfer) {
-        /* Clear stale semaphore token if any */
-        xSemaphoreTake(s_out_done, 0);
-        memcpy(s_out_xfer->data_buffer, data, WIRELESS_RAW_HID_EPSIZE);
-        s_out_xfer->num_bytes = WIRELESS_RAW_HID_EPSIZE;
-        err = usb_host_transfer_submit(s_out_xfer);
-        if (err == ESP_OK) {
-            if (xSemaphoreTake(s_out_done, pdMS_TO_TICKS(100)) != pdTRUE) {
-                err = ESP_ERR_TIMEOUT;
-            }
-        }
+    if (xQueueSend(s_out_queue, data, 0) != pdTRUE) {
+        uint8_t dropped[WIRELESS_RAW_HID_EPSIZE];
+        xQueueReceive(s_out_queue, dropped, 0);
+        return (xQueueSend(s_out_queue, data, 0) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
     }
-    xSemaphoreGive(s_out_mutex);
-    return err;
+    return ESP_OK;
 }

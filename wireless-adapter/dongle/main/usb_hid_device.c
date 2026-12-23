@@ -61,11 +61,28 @@ static const uint8_t s_hid_rawhid_report_desc[] = {
     0xC0              /* End Collection */
 };
 
+static const tusb_desc_device_t s_device_descriptor = {
+    .bLength            = sizeof(tusb_desc_device_t),
+    .bDescriptorType    = TUSB_DESC_DEVICE,
+    .bcdUSB             = 0x0200,
+    .bDeviceClass       = TUSB_CLASS_MISC,
+    .bDeviceSubClass    = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol    = MISC_PROTOCOL_IAD,
+    .bMaxPacketSize0    = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor           = 0x3297, /* ZSA Technology Labs */
+    .idProduct          = 0x1969, /* Moonlander Mark I */
+    .bcdDevice          = 0x0100,
+    .iManufacturer      = 1,
+    .iProduct           = 2,
+    .iSerialNumber      = 3,
+    .bNumConfigurations = 1,
+};
+
 static const char *s_hid_string_descriptor[] = {
     (const char[]){0x09, 0x04},          /* 0: English (0x0409) */
-    "ZSA Moonlander Wireless",           /* 1: Manufacturer */
-    "Moonlander 2.4GHz Receiver",        /* 2: Product */
-    "ML-DONGLE-01",                      /* 3: Serial */
+    "ZSA Technology Labs",               /* 1: Manufacturer */
+    "Moonlander Mark I",                 /* 2: Product */
+    "WAZaM/wireless",                    /* 3: Serial */
     "HID Boot Keyboard",                 /* 4: Keyboard Interface */
     "HID Mouse & Media",                 /* 5: Mouse + Consumer Interface */
     "Moonlander Raw HID",                /* 6: Raw HID Jukebox Tunnel */
@@ -134,7 +151,7 @@ esp_err_t usb_hid_device_init(usb_dev_led_cb_t led_cb, usb_dev_rawhid_cb_t rawhi
     s_rawhid_cb = rawhid_cb;
 
     const tinyusb_config_t tusb_cfg = {
-        .device_descriptor = NULL,
+        .device_descriptor = &s_device_descriptor,
         .string_descriptor = s_hid_string_descriptor,
         .string_descriptor_count = sizeof(s_hid_string_descriptor) / sizeof(s_hid_string_descriptor[0]),
         .external_phy = false,

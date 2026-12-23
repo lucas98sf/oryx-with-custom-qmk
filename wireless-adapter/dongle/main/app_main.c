@@ -17,6 +17,7 @@
 static const char *TAG = "dongle_main";
 
 static QueueHandle_t s_report_queue = NULL;
+static QueueHandle_t s_rawhid_in_queue = NULL;
 static volatile uint8_t s_led_mask = 0;
 static volatile int64_t s_last_rx_us = 0;
 static volatile bool s_pending_lcd_flip = false;
@@ -34,7 +35,36 @@ static void on_usb_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
 
 static void on_espnow_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
 {
-    (void)usb_hid_device_send_raw_hid(data);
+    if (!s_rawhid_in_queue || !data) {
+        return;
+    }
+    if (xQueueSend(s_rawhid_in_queue, data, 0) != pdTRUE) {
+        uint8_t dropped[WIRELESS_RAW_HID_EPSIZE];
+        xQueueReceive(s_rawhid_in_queue, dropped, 0);
+        xQueueSend(s_rawhid_in_queue, data, 0);
+    }
+}
+
+static void rawhid_forward_task(void *arg)
+{
+    (void)arg;
+    uint8_t pkt[WIRELESS_RAW_HID_EPSIZE];
+
+    while (1) {
+        if (xQueueReceive(s_rawhid_in_queue, pkt, portMAX_DELAY) == pdTRUE) {
+            esp_err_t err = ESP_ERR_TIMEOUT;
+            for (int attempt = 0; attempt < 50; attempt++) {
+                err = usb_hid_device_send_raw_hid(pkt);
+                if (err != ESP_ERR_TIMEOUT) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(1));
+            }
+            if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+                ESP_LOGW(TAG, "usb_hid_device_send_raw_hid failed: %s", esp_err_to_name(err));
+            }
+        }
+    }
 }
 
 static void on_espnow_cmd(wireless_cmd_t cmd)
@@ -125,9 +155,10 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    /* 2. Create report queue and start TinyUSB Composite Kbd + Mouse/Consumer + RawHID + CDC device */
+    /* 2. Create report & Raw HID queues and start TinyUSB Composite device */
     s_report_queue = xQueueCreate(48, sizeof(hid_input_evt_t));
-    ESP_ERROR_CHECK(s_report_queue ? ESP_OK : ESP_ERR_NO_MEM);
+    s_rawhid_in_queue = xQueueCreate(16, WIRELESS_RAW_HID_EPSIZE);
+    ESP_ERROR_CHECK((s_report_queue && s_rawhid_in_queue) ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(usb_hid_device_init(on_pc_led_update, on_usb_raw_hid_rx));
 
     /* 3. Start Wi-Fi STA + ESP-NOW receiver */
@@ -139,8 +170,9 @@ void app_main(void)
     ESP_ERROR_CHECK_WITHOUT_ABORT(status_lcd_init(dongle_mac));
     ESP_ERROR_CHECK_WITHOUT_ABORT(serial_console_start(dongle_mac));
 
-    /* 5. Start high-priority USB HID forwarder and low-priority status UI task */
+    /* 5. Start high-priority USB HID forwarder, Raw HID forwarder, and low-priority status UI task */
     xTaskCreatePinnedToCore(hid_forward_task, "hid_fwd", 3072, NULL, 8, NULL, 1);
+    xTaskCreatePinnedToCore(rawhid_forward_task, "rawhid_fwd", 3072, NULL, 6, NULL, 1);
     xTaskCreatePinnedToCore(status_ui_task, "status_ui", 3072, NULL, 2, NULL, 0);
 
     ESP_LOGI(TAG, "Moonlander 2.4GHz Dongle ready (MAC: %s)", dongle_mac);
