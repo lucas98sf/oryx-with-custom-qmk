@@ -6,6 +6,7 @@
 #include "asuka_host_anim.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -42,6 +43,7 @@ static const char *TAG = "lcd_ui";
 
 static esp_lcd_panel_handle_t s_panel = NULL;
 static SemaphoreHandle_t s_mutex = NULL;
+static SemaphoreHandle_t s_tx_done = NULL;
 static adapter_mode_t s_mode = ADAPTER_MODE_ESPNOW;
 static bool s_radio_conn = false;
 static bool s_usb_conn = false;
@@ -118,24 +120,53 @@ static void lcd_load_custom_gif_locked(void)
     }
 }
 
+static bool IRAM_ATTR lcd_on_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
+                                              esp_lcd_panel_io_event_data_t *edata,
+                                              void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+    (void)user_ctx;
+    BaseType_t hp_woken = pdFALSE;
+    if (s_tx_done) {
+        xSemaphoreGiveFromISR(s_tx_done, &hp_woken);
+    }
+    return hp_woken == pdTRUE;
+}
+
+static esp_err_t lcd_draw_bitmap_sync(int x0, int y0, int x1, int y1, const void *color_data)
+{
+    if (!s_panel) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (s_tx_done) {
+        xSemaphoreTake(s_tx_done, 0); /* Clear any stale token */
+    }
+    esp_err_t err = esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x1, y1, color_data);
+    if (err == ESP_OK && s_tx_done) {
+        xSemaphoreTake(s_tx_done, pdMS_TO_TICKS(100));
+    }
+    return err;
+}
+
 static void lcd_fill_rect(int x, int y, int w, int h, uint16_t color_be)
 {
-    if (!s_panel || w <= 0 || h <= 0) {
+    if (!s_panel || !s_line_buf || w <= 0 || h <= 0) {
         return;
+    }
+    if (w > HOST_LCD_H_RES) {
+        w = HOST_LCD_H_RES;
     }
     const int chunk_rows = 16;
-    uint16_t *buf = malloc((size_t)w * chunk_rows * sizeof(uint16_t));
-    if (!buf) {
-        return;
-    }
-    for (int i = 0; i < w * chunk_rows; i++) {
-        buf[i] = color_be;
+    int fill_rows = (h < chunk_rows) ? h : chunk_rows;
+    int fill_px = w * fill_rows;
+    for (int i = 0; i < fill_px; i++) {
+        s_line_buf[i] = color_be;
     }
     for (int row = 0; row < h; row += chunk_rows) {
         int rows = (row + chunk_rows <= h) ? chunk_rows : (h - row);
-        esp_lcd_panel_draw_bitmap(s_panel, x, y + row, x + w, y + row + rows, buf);
+        lcd_draw_bitmap_sync(x, y + row, x + w, y + row + rows, s_line_buf);
     }
-    free(buf);
 }
 
 static void lcd_draw_text(int x, int y, const char *text, int scale, uint16_t fg_be, uint16_t bg_be)
@@ -145,7 +176,7 @@ static void lcd_draw_text(int x, int y, const char *text, int scale, uint16_t fg
     }
     const int char_w = 6 * scale;
     const int char_h = 8 * scale;
-    uint16_t *glyph_buf = malloc((size_t)char_w * char_h * sizeof(uint16_t));
+    uint16_t *glyph_buf = heap_caps_malloc((size_t)char_w * char_h * sizeof(uint16_t), MALLOC_CAP_DMA);
     if (!glyph_buf) {
         return;
     }
@@ -161,10 +192,10 @@ static void lcd_draw_text(int x, int y, const char *text, int scale, uint16_t fg
                 glyph_buf[py * char_w + px] = on ? fg_be : bg_be;
             }
         }
-        esp_lcd_panel_draw_bitmap(s_panel, cursor_x, y, cursor_x + char_w, y + char_h, glyph_buf);
+        lcd_draw_bitmap_sync(cursor_x, y, cursor_x + char_w, y + char_h, glyph_buf);
         cursor_x += char_w;
     }
-    free(glyph_buf);
+    heap_caps_free(glyph_buf);
 }
 
 static void lcd_draw_anim_frame_locked(uint8_t frame_idx)
@@ -211,7 +242,7 @@ static void lcd_draw_anim_frame_locked(uint8_t frame_idx)
                 }
             }
             int y0 = y_base + sy * 2;
-            esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x0 + src_w * 2, y0 + rows * 2, s_line_buf);
+            lcd_draw_bitmap_sync(x0, y0, x0 + src_w * 2, y0 + rows * 2, s_line_buf);
         }
     } else {
         const int chunk_rows = 16;
@@ -227,7 +258,7 @@ static void lcd_draw_anim_frame_locked(uint8_t frame_idx)
                 }
             }
             int y0 = y_base + sy;
-            esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x0 + src_w, y0 + rows, s_line_buf);
+            lcd_draw_bitmap_sync(x0, y0, x0 + src_w, y0 + rows, s_line_buf);
         }
     }
 }
@@ -313,7 +344,10 @@ static void lcd_redraw_hud_locked(void)
     if (s_pwr_valid) {
         char pwr_buf[12];
         uint16_t pwr_color;
-        if (s_pwr_usb) {
+        if (s_pwr_usb && s_pwr_mv >= 2500) {
+            snprintf(pwr_buf, sizeof(pwr_buf), "CHG:%u%%", (unsigned)s_pwr_pct);
+            pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
+        } else if (s_pwr_usb) {
             snprintf(pwr_buf, sizeof(pwr_buf), "USB");
             pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
         } else {
@@ -400,7 +434,8 @@ static void lcd_save_eco_nvs(bool eco)
 esp_err_t lcd_ui_init(void)
 {
     s_mutex = xSemaphoreCreateMutex();
-    if (!s_mutex) {
+    s_tx_done = xSemaphoreCreateBinary();
+    if (!s_mutex || !s_tx_done) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -435,6 +470,7 @@ esp_err_t lcd_ui_init(void)
         .lcd_param_bits = 8,
         .spi_mode = 0,
         .trans_queue_depth = 10,
+        .on_color_trans_done = lcd_on_color_trans_done,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)HOST_LCD_SPI_HOST, &io_config, &io_handle));
 
@@ -508,9 +544,12 @@ void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv)
 {
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    bool prev_has_bat = s_pwr_valid && (s_pwr_mv >= 2500);
+    bool next_has_bat = (bat_mv >= 2500);
     int diff = s_pwr_valid ? ((int)bat_pct - (int)s_pwr_pct) : 99;
     if (diff < 0) diff = -diff;
-    bool changed = (!s_pwr_valid || s_pwr_usb != usb_powered || (!usb_powered && diff >= 2));
+    bool changed = (!s_pwr_valid || s_pwr_usb != usb_powered || prev_has_bat != next_has_bat ||
+                    (next_has_bat && diff >= 2));
     s_pwr_valid = true;
     s_pwr_usb = usb_powered;
     s_pwr_pct = bat_pct;
