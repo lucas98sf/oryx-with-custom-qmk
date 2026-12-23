@@ -82,23 +82,19 @@ static void hid_forward_task(void *arg)
     while (1) {
         if (xQueueReceive(s_report_queue, &evt, portMAX_DELAY) == pdTRUE) {
             s_last_rx_us = esp_timer_get_time();
-            esp_err_t err = ESP_OK;
-            if (evt.type == HID_EVT_MOUSE) {
-                err = usb_hid_device_send_mouse(&evt.mouse);
-            } else if (evt.type == HID_EVT_CONSUMER) {
-                err = usb_hid_device_send_consumer(evt.consumer);
-            } else {
-                err = usb_hid_device_send_kbd(&evt.kbd);
-            }
-            if (err == ESP_ERR_TIMEOUT) {
-                vTaskDelay(pdMS_TO_TICKS(1));
+            for (int attempt = 0; attempt < 10; attempt++) {
+                esp_err_t err = ESP_OK;
                 if (evt.type == HID_EVT_MOUSE) {
-                    (void)usb_hid_device_send_mouse(&evt.mouse);
+                    err = usb_hid_device_send_mouse(&evt.mouse);
                 } else if (evt.type == HID_EVT_CONSUMER) {
-                    (void)usb_hid_device_send_consumer(evt.consumer);
+                    err = usb_hid_device_send_consumer(evt.consumer);
                 } else {
-                    (void)usb_hid_device_send_kbd(&evt.kbd);
+                    err = usb_hid_device_send_kbd(&evt.kbd);
                 }
+                if (err != ESP_ERR_TIMEOUT) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(1));
             }
         }
     }
