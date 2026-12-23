@@ -24,6 +24,7 @@ static SemaphoreHandle_t s_out_mutex = NULL;
 static SemaphoreHandle_t s_out_done = NULL;
 static QueueHandle_t s_out_queue = NULL;
 static volatile bool s_ready = false;
+static volatile bool s_probe_pending = false;
 
 static void in_xfer_cb(usb_transfer_t *xfer)
 {
@@ -59,6 +60,7 @@ static void out_xfer_cb(usb_transfer_t *xfer)
 static void close_rawhid_device(void)
 {
     s_ready = false;
+    s_probe_pending = false;
     if (s_in_xfer) {
         usb_host_transfer_free(s_in_xfer);
         s_in_xfer = NULL;
@@ -198,6 +200,11 @@ static void handle_new_dev(uint8_t dev_addr)
 
     ESP_LOGI(TAG, "Raw HID claimed: addr=%u iface=%u IN=0x%02X OUT=0x%02X",
              dev_addr, iface, ep_in, ep_out);
+
+    /* Probe Jukebox PING so Host LCD can read JUKEBOX_FW_LABEL ("vXX+#YY") without altering SERIAL_NUMBER */
+    uint8_t probe[WIRELESS_RAW_HID_EPSIZE] = {0xAE, 0x56, 0x01, 0};
+    s_probe_pending = true;
+    (void)usb_rawhid_host_send(probe);
 }
 
 static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg)
@@ -302,4 +309,13 @@ esp_err_t usb_rawhid_host_send(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
         return (xQueueSend(s_out_queue, data, 0) == pdTRUE) ? ESP_OK : ESP_ERR_TIMEOUT;
     }
     return ESP_OK;
+}
+
+bool usb_rawhid_host_consume_probe(void)
+{
+    if (s_probe_pending) {
+        s_probe_pending = false;
+        return true;
+    }
+    return false;
 }

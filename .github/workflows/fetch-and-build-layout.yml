@@ -144,6 +144,9 @@ jobs:
           # Copy layout files to the qmk folder (preserve Oryx's real SERIAL_NUMBER hash so Keymapp can load the layout)
           rm -rf ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}
           mkdir -p ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps && cp -r ${{ github.event.inputs.layout_id }} "$_"
+          oryx_ver=$(( $(git rev-list --count oryx) + 33 ))
+          qmk_build="${{ github.run_number }}"
+          printf '\n#define JUKEBOX_FW_LABEL "v%s+#%s"\n' "${oryx_ver}" "${qmk_build}" >> "${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}/config.h"
           
           # Build the layout
           docker run -v ./qmk_firmware:/root --rm qmk /bin/sh -c "

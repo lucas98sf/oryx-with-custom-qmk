@@ -10,6 +10,9 @@ extern void set_layer_color(int layer);
 #define JUKEBOX_PROTOCOL_VER   5
 #define JUKEBOX_MAX_NOTES      512
 #define JUKEBOX_RAW_EPSIZE     32
+#ifndef JUKEBOX_FW_LABEL
+#define JUKEBOX_FW_LABEL       ""
+#endif
 #define JUKEBOX_SLOT_COUNT     10
 #define JUKEBOX_FLASH_PAGES    ((JUKEBOX_SLOT_COUNT + 1UL) / 2UL)
 #define JUKEBOX_SLOT_MAX_NOTES 252
@@ -348,6 +351,16 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
       resp[12] = JUKEBOX_SLOT_MAX_NOTES;
       resp[13] = (uint8_t)(mask & 0xFF);
       resp[14] = (uint8_t)((mask >> 8) & 0xFF);
+      {
+        const char *fw_label = JUKEBOX_FW_LABEL;
+        size_t flen = strlen(fw_label);
+        if (flen > 16) {
+          flen = 16;
+        }
+        if (flen > 0) {
+          memcpy(&resp[15], fw_label, flen);
+        }
+      }
       raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
       break;
     }

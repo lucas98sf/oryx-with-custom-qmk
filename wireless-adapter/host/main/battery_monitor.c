@@ -14,7 +14,7 @@ static const char *TAG = "bat_mon";
 #define CH_BATTERY    ADC_CHANNEL_1 /* GPIO 2, VBAT / 2.0 */
 #define DIV_USB_VBUS  3.7f
 #define DIV_BATTERY   2.0f
-#define USB_PRESENT_MV 4300
+#define USB_PRESENT_MV 3500
 #define SAMPLES       8
 
 static battery_power_cb_t s_cb = NULL;
@@ -66,7 +66,7 @@ static void sample_once(void)
     int bat_adc_mv = read_channel_mv(CH_BATTERY);
     int usb_mv = (usb_adc_mv >= 0) ? (int)(usb_adc_mv * DIV_USB_VBUS) : 0;
     int bat_mv = (bat_adc_mv >= 0) ? (int)(bat_adc_mv * DIV_BATTERY) : 0;
-    bool usb_ok = (usb_mv >= USB_PRESENT_MV);
+    bool usb_ok = (usb_mv >= USB_PRESENT_MV) || (bat_mv < 2500);
     uint8_t pct = (bat_mv >= 2500) ? lipo_mv_to_pct(bat_mv) : 0;
 
     s_usb_mv = usb_mv;

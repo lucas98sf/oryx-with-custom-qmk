@@ -75,9 +75,28 @@ static void on_radio_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
     (void)usb_rawhid_host_send(data);
 }
 
+static adapter_mode_t s_active_mode = ADAPTER_MODE_ESPNOW;
+
 static void on_usb_raw_hid_rx(const uint8_t data[WIRELESS_RAW_HID_EPSIZE])
 {
-    (void)transport_espnow_send_raw_hid(data);
+    if (data[0] == 0xAE && data[1] == 0x56 && data[2] == 0x81) {
+        if (data[15] >= 0x20 && data[15] <= 0x7E) {
+            char lbl[17];
+            size_t n = 0;
+            while (n < 16 && data[15 + n] >= 0x20 && data[15 + n] <= 0x7E) {
+                lbl[n] = (char)data[15 + n];
+                n++;
+            }
+            lbl[n] = '\0';
+            lcd_ui_set_kb_version(lbl);
+        }
+        if (usb_rawhid_host_consume_probe()) {
+            return;
+        }
+    }
+    if (s_active_mode == ADAPTER_MODE_ESPNOW) {
+        (void)transport_espnow_send_raw_hid(data);
+    }
 }
 
 static void on_usb_conn_change(bool connected, const char *serial_str)
@@ -118,6 +137,7 @@ void app_main(void)
 
     /* 3. Load persisted operating mode (0 = 2.4GHz, 1..3 = BLE slots) */
     adapter_mode_t mode = mode_manager_load();
+    s_active_mode = mode;
 
     /* 4. Initialize 1.3" ST7789 LCD status UI & onboard ADC1 battery/USB monitor */
     ESP_ERROR_CHECK_WITHOUT_ABORT(lcd_ui_init());
@@ -159,9 +179,7 @@ void app_main(void)
 
     ESP_ERROR_CHECK(hotkey_router_start(report_queue, mode, send_kbd_fn, send_mouse_fn, send_consumer_fn));
     ESP_ERROR_CHECK(usb_hid_host_init(report_queue, on_usb_conn_change));
-    if (mode == ADAPTER_MODE_ESPNOW) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(usb_rawhid_host_init(on_usb_raw_hid_rx));
-    }
+    ESP_ERROR_CHECK_WITHOUT_ABORT(usb_rawhid_host_init(on_usb_raw_hid_rx));
     ESP_ERROR_CHECK_WITHOUT_ABORT(serial_console_start(mode, mac_str));
 
     ESP_LOGI(TAG, "Moonlander Wireless Host ready in %s mode (%s)",

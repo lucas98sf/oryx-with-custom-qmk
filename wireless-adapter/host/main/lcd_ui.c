@@ -347,7 +347,7 @@ static void lcd_redraw_hud_locked(void)
         if (s_pwr_usb && s_pwr_mv >= 2500) {
             snprintf(pwr_buf, sizeof(pwr_buf), "CHG:%u%%", (unsigned)s_pwr_pct);
             pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
-        } else if (s_pwr_usb) {
+        } else if (s_pwr_usb || s_pwr_mv < 2500) {
             snprintf(pwr_buf, sizeof(pwr_buf), "USB");
             pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
         } else {
@@ -560,29 +560,56 @@ void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv)
     xSemaphoreGive(s_mutex);
 }
 
+static void lcd_parse_kb_version_locked(const char *ver_str)
+{
+    s_kb_oryx[0] = '\0';
+    s_kb_qmk[0] = '\0';
+    if (!ver_str || !ver_str[0]) {
+        return;
+    }
+    /* Expected format: "WAZaM/wOW653", "WAZaM/wOW653+444605", or "v42+#27" */
+    const char *slash = strchr(ver_str, '/');
+    const char *rev = slash ? (slash + 1) : ver_str;
+    const char *plus = strchr(rev, '+');
+    if (plus) {
+        size_t olen = (size_t)(plus - rev);
+        if (olen >= sizeof(s_kb_oryx)) olen = sizeof(s_kb_oryx) - 1;
+        memcpy(s_kb_oryx, rev, olen);
+        s_kb_oryx[olen] = '\0';
+        snprintf(s_kb_qmk, sizeof(s_kb_qmk), "%.6s", plus + 1);
+    } else {
+        snprintf(s_kb_oryx, sizeof(s_kb_oryx), "%.8s", rev);
+    }
+}
+
 void lcd_ui_set_usb_connected(bool connected, const char *kb_serial)
 {
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_usb_conn = connected;
-    s_kb_oryx[0] = '\0';
-    s_kb_qmk[0] = '\0';
     if (connected && kb_serial && kb_serial[0]) {
-        /* Expected format: "WAZaM/wOW653" or "WAZaM/wOW653+444605" */
-        const char *slash = strchr(kb_serial, '/');
-        const char *rev = slash ? (slash + 1) : kb_serial;
-        const char *plus = strchr(rev, '+');
-        if (plus) {
-            size_t olen = (size_t)(plus - rev);
-            if (olen >= sizeof(s_kb_oryx)) olen = sizeof(s_kb_oryx) - 1;
-            memcpy(s_kb_oryx, rev, olen);
-            s_kb_oryx[olen] = '\0';
-            snprintf(s_kb_qmk, sizeof(s_kb_qmk), "%.6s", plus + 1);
-        } else {
-            snprintf(s_kb_oryx, sizeof(s_kb_oryx), "%.8s", rev);
-        }
+        lcd_parse_kb_version_locked(kb_serial);
+    } else {
+        s_kb_oryx[0] = '\0';
+        s_kb_qmk[0] = '\0';
     }
     lcd_redraw_hud_locked();
+    xSemaphoreGive(s_mutex);
+}
+
+void lcd_ui_set_kb_version(const char *ver_str)
+{
+    if (!s_mutex || !ver_str || !ver_str[0]) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    char prev_oryx[sizeof(s_kb_oryx)];
+    char prev_qmk[sizeof(s_kb_qmk)];
+    memcpy(prev_oryx, s_kb_oryx, sizeof(prev_oryx));
+    memcpy(prev_qmk, s_kb_qmk, sizeof(prev_qmk));
+    lcd_parse_kb_version_locked(ver_str);
+    bool changed = (strcmp(prev_oryx, s_kb_oryx) != 0 || strcmp(prev_qmk, s_kb_qmk) != 0);
+    if (s_usb_conn && changed) {
+        lcd_redraw_hud_locked();
+    }
     xSemaphoreGive(s_mutex);
 }
 
@@ -744,6 +771,7 @@ void lcd_ui_set_radio_connected(bool connected) { (void)connected; }
 void lcd_ui_set_rssi(int8_t rssi_dbm) { (void)rssi_dbm; }
 void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv) { (void)usb_powered; (void)bat_pct; (void)bat_mv; }
 void lcd_ui_set_usb_connected(bool connected, const char *kb_serial) { (void)connected; (void)kb_serial; }
+void lcd_ui_set_kb_version(const char *ver_str) { (void)ver_str; }
 void lcd_ui_show_switching(adapter_mode_t target_mode) { (void)target_mode; }
 void lcd_ui_show_banner(const char *line1, const char *line2, uint32_t hold_ms) { (void)line1; (void)line2; (void)hold_ms; }
 void lcd_ui_rotate_next(void) {}
