@@ -60,6 +60,7 @@ static uint8_t s_rotation = 0; /* 0=0, 1=90, 2=180, 3=270 */
 static char s_mac_str[20] = "--:--:--:--:--:--";
 static char s_kb_oryx[12] = "";
 static char s_kb_qmk[12] = "";
+static bool s_kb_from_probe = false;
 static uint16_t *s_line_buf = NULL; /* 240 * 16 RGB565 pixels (7.6 KB) */
 
 /* Memory-mapped custom GIF animation from `gif_data` partition */
@@ -285,6 +286,76 @@ static void lcd_anim_task(void *arg)
     }
 }
 
+static int lcd_rssi_to_bars(int8_t rssi_dbm)
+{
+    if (rssi_dbm >= -55) return 5;
+    if (rssi_dbm >= -65) return 4;
+    if (rssi_dbm >= -74) return 3;
+    if (rssi_dbm >= -82) return 2;
+    return 1;
+}
+
+static void lcd_draw_evangelion_rf_bars_locked(int x, int y, int bars, bool connected, bool is_ble)
+{
+    if (!s_panel || !s_line_buf) return;
+    const int w = 32;
+    const int h = 16;
+    const uint16_t c_bg      = rgb565_be(10, 8, 12);
+    const uint16_t c_bracket = (!connected || bars <= 2)
+                                   ? rgb565_be(220, 24, 38)
+                                   : rgb565_be(185, 55, 22);
+    const uint16_t c_dim     = rgb565_be(48, 18, 22);
+
+    for (int i = 0; i < w * h; i++) {
+        s_line_buf[i] = c_bg;
+    }
+
+    /* Evangelion [ ] telemetry corner brackets with 4px serifs */
+    for (int py = 0; py < h; py++) {
+        s_line_buf[py * w + 0]     = c_bracket;
+        s_line_buf[py * w + (w - 1)] = c_bracket;
+    }
+    for (int px = 0; px < 4; px++) {
+        s_line_buf[0 * w + px]               = c_bracket;
+        s_line_buf[(h - 1) * w + px]         = c_bracket;
+        s_line_buf[0 * w + (w - 1 - px)]     = c_bracket;
+        s_line_buf[(h - 1) * w + (w - 1 - px)] = c_bracket;
+    }
+
+    /* 5 rising stepped columns, each 4px wide with 2px gap and 2px LED cells + 1px scanline */
+    for (int col = 0; col < 5; col++) {
+        bool lit = connected && (col < bars);
+        uint16_t c_cell = c_dim;
+        if (lit) {
+            if (bars <= 2) {
+                c_cell = rgb565_be(235, 35, 45);   /* NERV Crimson alert */
+            } else if (is_ble) {
+                c_cell = (col <= 1) ? rgb565_be(40, 145, 215) : rgb565_be(80, 210, 255); /* MAGI Cyan */
+            } else if (col <= 1) {
+                c_cell = rgb565_be(255, 130, 0);   /* NERV Orange */
+            } else if (col <= 3) {
+                c_cell = rgb565_be(255, 195, 30);  /* NERV Amber */
+            } else {
+                c_cell = rgb565_be(64, 245, 120);  /* EVA-01 Green */
+            }
+        }
+        int x0 = 2 + col * 6;
+        for (int cell = 0; cell <= col; cell++) {
+            int cy = 13 - cell * 3;
+            for (int r = 0; r < 2; r++) {
+                int py = cy + r;
+                if (py >= 0 && py < h) {
+                    for (int dx = 0; dx < 4; dx++) {
+                        s_line_buf[py * w + x0 + dx] = c_cell;
+                    }
+                }
+            }
+        }
+    }
+
+    lcd_draw_bitmap_sync(x, y, x + w, y + h, s_line_buf);
+}
+
 static void lcd_redraw_hud_locked(void)
 {
     if (!s_panel || lcd_effective_eco()) return;
@@ -313,32 +384,32 @@ static void lcd_redraw_hud_locked(void)
     lcd_fill_rect(0, BOT_BAR_Y, HOST_LCD_H_RES, 1, c_crimson);
     lcd_fill_rect(0, BOT_BAR_Y + 1, HOST_LCD_H_RES, BOT_BAR_H - 1, c_bg);
 
-    char rf_buf[16];
-    uint16_t rf_color = c_amber;
-    if (s_mode == ADAPTER_MODE_ESPNOW && s_radio_conn && s_rssi_valid) {
-        snprintf(rf_buf, sizeof(rf_buf), "RF:%d", (int)s_rssi_dbm);
-        rf_color = (s_rssi_dbm >= -65) ? c_green : c_amber;
-    } else if (s_radio_conn) {
-        snprintf(rf_buf, sizeof(rf_buf), "RF:OK");
-        rf_color = c_green;
-    } else {
-        snprintf(rf_buf, sizeof(rf_buf), "%s", (s_mode == ADAPTER_MODE_ESPNOW) ? "RF:RDY" : "RF:BLE");
+    bool is_ble = (s_mode != ADAPTER_MODE_ESPNOW);
+    int bars = 0;
+    if (s_radio_conn) {
+        if (!is_ble && s_rssi_valid) {
+            bars = lcd_rssi_to_bars(s_rssi_dbm);
+        } else {
+            bars = 4;
+        }
     }
-    lcd_draw_text(4, BOT_BAR_Y + 6, rf_buf, 1, rf_color, c_bg);
-    lcd_draw_text(46, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
+    uint16_t rf_lbl_color = !s_radio_conn ? c_amber : (is_ble ? rgb565_be(80, 195, 255) : c_orange);
+    lcd_draw_text(3, BOT_BAR_Y + 6, "RF", 1, rf_lbl_color, c_bg);
+    lcd_draw_evangelion_rf_bars_locked(17, BOT_BAR_Y + 2, bars, s_radio_conn, is_ble);
+    lcd_fill_rect(51, BOT_BAR_Y + 3, 1, 14, c_crimson);
 
     if (!s_usb_conn) {
-        lcd_draw_text(52, BOT_BAR_Y + 6, "KB:WAIT", 1, c_amber, c_bg);
+        lcd_draw_text(55, BOT_BAR_Y + 6, "KB:WAIT", 1, c_amber, c_bg);
     } else if (s_kb_oryx[0] && s_kb_qmk[0]) {
         char ver_buf[36];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s QMK:%s", s_kb_oryx, s_kb_qmk);
-        lcd_draw_text(52, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(55, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else if (s_kb_oryx[0]) {
         char ver_buf[28];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s", s_kb_oryx);
-        lcd_draw_text(52, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(55, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else {
-        lcd_draw_text(52, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
+        lcd_draw_text(55, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
     }
 
     if (s_pwr_valid) {
@@ -530,11 +601,12 @@ void lcd_ui_set_rssi(int8_t rssi_dbm)
 {
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    int diff = s_rssi_valid ? ((int)rssi_dbm - (int)s_rssi_dbm) : 99;
-    if (diff < 0) diff = -diff;
+    bool was_valid = s_rssi_valid;
+    int prev_bars = was_valid ? lcd_rssi_to_bars(s_rssi_dbm) : -1;
+    int next_bars = lcd_rssi_to_bars(rssi_dbm);
     s_rssi_dbm = rssi_dbm;
     s_rssi_valid = true;
-    if (diff >= 2) {
+    if (!was_valid || prev_bars != next_bars) {
         lcd_redraw_hud_locked();
     }
     xSemaphoreGive(s_mutex);
@@ -587,11 +659,12 @@ void lcd_ui_set_usb_connected(bool connected, const char *kb_serial)
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_usb_conn = connected;
-    if (connected && kb_serial && kb_serial[0]) {
-        lcd_parse_kb_version_locked(kb_serial);
-    } else {
+    if (!connected) {
+        s_kb_from_probe = false;
         s_kb_oryx[0] = '\0';
         s_kb_qmk[0] = '\0';
+    } else if (!s_kb_from_probe && kb_serial && kb_serial[0]) {
+        lcd_parse_kb_version_locked(kb_serial);
     }
     lcd_redraw_hud_locked();
     xSemaphoreGive(s_mutex);
@@ -606,6 +679,7 @@ void lcd_ui_set_kb_version(const char *ver_str)
     memcpy(prev_oryx, s_kb_oryx, sizeof(prev_oryx));
     memcpy(prev_qmk, s_kb_qmk, sizeof(prev_qmk));
     lcd_parse_kb_version_locked(ver_str);
+    s_kb_from_probe = true;
     bool changed = (strcmp(prev_oryx, s_kb_oryx) != 0 || strcmp(prev_qmk, s_kb_qmk) != 0);
     if (s_usb_conn && changed) {
         lcd_redraw_hud_locked();
