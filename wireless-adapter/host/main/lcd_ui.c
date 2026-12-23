@@ -356,6 +356,79 @@ static void lcd_draw_evangelion_rf_bars_locked(int x, int y, int bars, bool conn
     lcd_draw_bitmap_sync(x, y, x + w, y + h, s_line_buf);
 }
 
+static int lcd_bat_to_bars(uint8_t bat_pct)
+{
+    if (bat_pct >= 80) return 5;
+    if (bat_pct >= 60) return 4;
+    if (bat_pct >= 40) return 3;
+    if (bat_pct >= 20) return 2;
+    return 1;
+}
+
+static void lcd_draw_evangelion_pwr_bars_locked(int x, int y, int bars, bool usb_only, bool charging, bool critical)
+{
+    if (!s_panel || !s_line_buf) return;
+    const int w = 32;
+    const int h = 16;
+    const uint16_t c_bg      = rgb565_be(10, 8, 12);
+    const uint16_t c_bracket = critical
+                                   ? rgb565_be(220, 24, 38)
+                                   : ((usb_only || charging) ? rgb565_be(45, 130, 180)
+                                                             : rgb565_be(185, 55, 22));
+    const uint16_t c_dim     = charging ? rgb565_be(22, 36, 48) : rgb565_be(48, 18, 22);
+
+    for (int i = 0; i < w * h; i++) {
+        s_line_buf[i] = c_bg;
+    }
+
+    /* Evangelion [ ] telemetry corner brackets with 4px serifs */
+    for (int py = 0; py < h; py++) {
+        s_line_buf[py * w + 0]       = c_bracket;
+        s_line_buf[py * w + (w - 1)] = c_bracket;
+    }
+    for (int px = 0; px < 4; px++) {
+        s_line_buf[0 * w + px]                 = c_bracket;
+        s_line_buf[(h - 1) * w + px]           = c_bracket;
+        s_line_buf[0 * w + (w - 1 - px)]       = c_bracket;
+        s_line_buf[(h - 1) * w + (w - 1 - px)] = c_bracket;
+    }
+
+    /* 5 uniform full-height segmented columns matching the RF scanline grid */
+    for (int col = 0; col < 5; col++) {
+        bool lit = (col < bars);
+        uint16_t c_cell = c_dim;
+        if (lit) {
+            if (usb_only || charging) {
+                c_cell = (col <= 2) ? rgb565_be(40, 155, 225) : rgb565_be(90, 220, 255); /* MAGI Cyan */
+            } else if (critical) {
+                c_cell = rgb565_be(235, 35, 45);   /* NERV Crimson */
+            } else if (bars == 2) {
+                c_cell = rgb565_be(255, 145, 15);  /* NERV Amber-Orange */
+            } else if (col <= 1) {
+                c_cell = rgb565_be(255, 130, 0);   /* NERV Orange */
+            } else if (col <= 3) {
+                c_cell = rgb565_be(255, 195, 30);  /* NERV Amber */
+            } else {
+                c_cell = rgb565_be(64, 245, 120);  /* EVA-01 Green */
+            }
+        }
+        int x0 = 2 + col * 6;
+        for (int cell = 0; cell < 5; cell++) {
+            int cy = 13 - cell * 3;
+            for (int r = 0; r < 2; r++) {
+                int py = cy + r;
+                if (py >= 0 && py < h) {
+                    for (int dx = 0; dx < 4; dx++) {
+                        s_line_buf[py * w + x0 + dx] = c_cell;
+                    }
+                }
+            }
+        }
+    }
+
+    lcd_draw_bitmap_sync(x, y, x + w, y + h, s_line_buf);
+}
+
 static void lcd_redraw_hud_locked(void)
 {
     if (!s_panel || lcd_effective_eco()) return;
@@ -413,21 +486,18 @@ static void lcd_redraw_hud_locked(void)
     }
 
     if (s_pwr_valid) {
-        char pwr_buf[12];
-        uint16_t pwr_color;
-        if (s_pwr_usb && s_pwr_mv >= 2500) {
-            snprintf(pwr_buf, sizeof(pwr_buf), "CHG:%u%%", (unsigned)s_pwr_pct);
-            pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
-        } else if (s_pwr_usb || s_pwr_mv < 2500) {
-            snprintf(pwr_buf, sizeof(pwr_buf), "USB");
-            pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
-        } else {
-            snprintf(pwr_buf, sizeof(pwr_buf), "BAT:%u%%", (unsigned)s_pwr_pct);
-            pwr_color = (s_pwr_pct <= 15) ? c_crimson : ((s_pwr_pct < 30) ? c_amber : c_green);
-        }
-        int px = HOST_LCD_H_RES - (int)strlen(pwr_buf) * 6 - 4;
-        lcd_draw_text(px - 8, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
-        lcd_draw_text(px, BOT_BAR_Y + 6, pwr_buf, 1, pwr_color, c_bg);
+        bool has_bat = (s_pwr_mv >= 2500);
+        bool usb_only = (s_pwr_usb && !has_bat) || !has_bat;
+        bool charging = (s_pwr_usb && has_bat);
+        int pwr_bars = usb_only ? 5 : lcd_bat_to_bars(s_pwr_pct);
+        bool critical = (!usb_only && !charging && s_pwr_pct <= 15);
+        const char *pwr_lbl = charging ? "CHG" : (usb_only ? "USB" : "BAT");
+        uint16_t pwr_color = (usb_only || charging)
+                                 ? rgb565_be(80, 195, 255)
+                                 : (critical ? c_crimson : ((s_pwr_pct < 35) ? c_amber : c_green));
+        lcd_fill_rect(181, BOT_BAR_Y + 3, 1, 14, c_crimson);
+        lcd_draw_text(185, BOT_BAR_Y + 6, pwr_lbl, 1, pwr_color, c_bg);
+        lcd_draw_evangelion_pwr_bars_locked(205, BOT_BAR_Y + 2, pwr_bars, usb_only, charging, critical);
     }
 }
 
@@ -618,10 +688,9 @@ void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool prev_has_bat = s_pwr_valid && (s_pwr_mv >= 2500);
     bool next_has_bat = (bat_mv >= 2500);
-    int diff = s_pwr_valid ? ((int)bat_pct - (int)s_pwr_pct) : 99;
-    if (diff < 0) diff = -diff;
     bool changed = (!s_pwr_valid || s_pwr_usb != usb_powered || prev_has_bat != next_has_bat ||
-                    (next_has_bat && diff >= 2));
+                    (next_has_bat && (lcd_bat_to_bars(s_pwr_pct) != lcd_bat_to_bars(bat_pct) ||
+                                      (s_pwr_pct <= 15) != (bat_pct <= 15))));
     s_pwr_valid = true;
     s_pwr_usb = usb_powered;
     s_pwr_pct = bat_pct;
