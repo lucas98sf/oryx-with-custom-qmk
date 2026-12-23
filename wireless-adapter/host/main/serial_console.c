@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "battery_monitor.h"
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_partition.h"
@@ -61,20 +62,37 @@ static void handle_cmd(char *line)
         reply_line("OK PONG");
     } else if (strcmp(line, "INFO") == 0) {
         char peer[18] = "00:00:00:00:00:00";
+        bool enc = false;
         if (s_mode == ADAPTER_MODE_ESPNOW) {
             transport_espnow_get_peer_mac(peer);
+            enc = transport_espnow_is_encrypted();
         }
+        bool usb_pwr = true;
+        uint8_t bat_pct = 0;
+        int bat_mv = 0, usb_mv = 0;
+        battery_monitor_get(&usb_pwr, &bat_pct, &bat_mv, &usb_mv);
         uint32_t max_gif = s_gif_part ? s_gif_part->size : 0;
-        char resp[256];
+        char resp[320];
         snprintf(resp, sizeof(resp),
                  "OK {\"role\":\"host\",\"mode\":\"%s\",\"mac\":\"%s\",\"peer\":\"%s\","
-                 "\"auto_eco\":%u,\"eco\":%s,\"custom_gif\":%s,\"gif_max\":%u,\"w\":120,\"h\":102}",
+                 "\"enc\":%s,\"auto_eco\":%u,\"eco\":%s,\"usb\":%s,\"bat_pct\":%u,"
+                 "\"bat_mv\":%d,\"usb_mv\":%d,\"custom_gif\":%s,\"gif_max\":%u,\"w\":120,\"h\":102}",
                  adapter_mode_name(s_mode), s_own_mac, peer,
+                 enc ? "true" : "false",
                  (unsigned)hotkey_router_get_auto_eco_sec(),
                  lcd_ui_is_eco() ? "true" : "false",
+                 usb_pwr ? "true" : "false",
+                 (unsigned)bat_pct, bat_mv, usb_mv,
                  lcd_ui_has_custom_gif() ? "true" : "false",
                  (unsigned)max_gif);
         reply_line(resp);
+    } else if (strncmp(line, "SET_KEY ", 8) == 0) {
+        esp_err_t err = transport_espnow_set_key(line + 8);
+        if (err == ESP_OK) {
+            reply_line(transport_espnow_is_encrypted() ? "OK KEY ON" : "OK KEY OFF");
+        } else {
+            reply_line("ERR INVALID_KEY");
+        }
     } else if (strncmp(line, "SET_PEER ", 9) == 0) {
         const char *mac = line + 9;
         esp_err_t err = transport_espnow_set_peer_mac(mac);

@@ -30,6 +30,8 @@ esp_err_t transport_espnow_send_raw_hid(const uint8_t data[WIRELESS_RAW_HID_EPSI
 esp_err_t transport_espnow_send_cmd(wireless_cmd_t cmd);
 void      transport_espnow_get_peer_mac(char mac_str_out[18]);
 esp_err_t transport_espnow_set_peer_mac(const char *mac_str);
+bool      transport_espnow_is_encrypted(void);
+esp_err_t transport_espnow_set_key(const char *hex32_or_off);
 
 /* NimBLE HID transport (mode == ADAPTER_MODE_BLE_1..3) */
 esp_err_t transport_ble_init(adapter_mode_t slot, const transport_callbacks_t *cbs, char mac_str_out[18]);

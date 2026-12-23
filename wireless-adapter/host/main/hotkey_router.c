@@ -15,6 +15,7 @@
 static const char *TAG = "router";
 
 /* Standard USB HID Keyboard Usage IDs */
+#define HID_KEY_B           0x05
 #define HID_KEY_D           0x07
 #define HID_KEY_E           0x08
 #define HID_KEY_H           0x0B
@@ -120,10 +121,12 @@ static void router_task(void *arg)
     bool prev_rot_host = false;
     bool prev_rot_dongle = false;
     bool prev_eco = false;
+    bool prev_bios = false;
     bool prev_clear_bond = false;
     bool suppress_h = false;
     bool suppress_d = false;
     bool suppress_e = false;
+    bool suppress_b = false;
     bool suppress_bs = false;
     hid_kbd_report_t last_sent = {0};
     bool has_last_sent = false;
@@ -191,11 +194,13 @@ static void router_task(void *arg)
         bool key_h = report_contains_key(report, HID_KEY_H);
         bool key_d = report_contains_key(report, HID_KEY_D);
         bool key_e = report_contains_key(report, HID_KEY_E);
+        bool key_b = report_contains_key(report, HID_KEY_B);
         bool key_bs = report_contains_key(report, HID_KEY_BACKSPACE);
 
         bool rot_host = scrl && key_h;
         bool rot_dongle = scrl && key_d;
         bool eco_key = scrl && key_e;
+        bool bios_key = scrl && key_b;
         bool clear_bond = scrl && key_bs;
 
         if (rot_host && !prev_rot_host) {
@@ -215,6 +220,12 @@ static void router_task(void *arg)
             lcd_ui_toggle_eco();
             (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
         }
+        if (bios_key && !prev_bios && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+            ESP_LOGI(TAG, "Hotkey ScrollLock+B -> toggle Dongle BIOS Boot mode");
+            suppress_b = true;
+            transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_TOGGLE_BIOS);
+            lcd_ui_show_banner("DONGLE BIOS", "TOGGLED", 600);
+        }
         if (clear_bond && !prev_clear_bond && s_ctx.mode != ADAPTER_MODE_ESPNOW) {
             ESP_LOGI(TAG, "Hotkey ScrollLock+Backspace -> clear BLE bonds");
             suppress_bs = true;
@@ -225,23 +236,26 @@ static void router_task(void *arg)
         prev_rot_host = rot_host;
         prev_rot_dongle = rot_dongle;
         prev_eco = eco_key;
+        prev_bios = bios_key;
         prev_clear_bond = clear_bond;
 
         if (!key_h) suppress_h = false;
         if (!key_d) suppress_d = false;
         if (!key_e) suppress_e = false;
+        if (!key_b) suppress_b = false;
         if (!key_bs) suppress_bs = false;
 
         /*
          * Always strip Scroll Lock (used as our dedicated adapter hotkey modifier)
          * so it never leaks to the OS and triggers Deskflow/Synergy cursor screen-lock.
-         * Also suppress consumed H/D/E/Backspace keys until physically released.
+         * Also suppress consumed H/D/E/B/Backspace keys until physically released.
          */
         hid_kbd_report_t filtered = *report;
         report_remove_key(&filtered, HID_KEY_SCROLL_LOCK);
         if (suppress_h) report_remove_key(&filtered, HID_KEY_H);
         if (suppress_d) report_remove_key(&filtered, HID_KEY_D);
         if (suppress_e) report_remove_key(&filtered, HID_KEY_E);
+        if (suppress_b) report_remove_key(&filtered, HID_KEY_B);
         if (suppress_bs) report_remove_key(&filtered, HID_KEY_BACKSPACE);
 
         if (has_last_sent && memcmp(&filtered, &last_sent, sizeof(filtered)) == 0) {

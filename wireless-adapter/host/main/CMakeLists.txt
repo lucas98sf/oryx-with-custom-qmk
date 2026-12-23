@@ -8,6 +8,7 @@ idf_component_register(
         "transport_espnow.c"
         "transport_ble.c"
         "lcd_ui.c"
+        "battery_monitor.c"
         "serial_console.c"
     INCLUDE_DIRS
         "."
@@ -15,6 +16,7 @@ idf_component_register(
         wireless_hid_proto
         nvs_flash
         driver
+        esp_adc
         esp_lcd
         esp_partition
         esp_timer

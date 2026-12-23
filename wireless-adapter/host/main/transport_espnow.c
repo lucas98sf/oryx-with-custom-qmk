@@ -16,6 +16,8 @@
 static const char *TAG = "espnow_tx";
 
 static uint8_t s_peer_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static uint8_t s_lmk[WIRELESS_ESPNOW_KEY_LEN] = {0};
+static bool s_has_key = false;
 static bool s_espnow_ready = false;
 static transport_callbacks_t s_cbs = {0};
 static uint16_t s_seq = 0;
@@ -96,6 +98,42 @@ static void load_peer_mac_from_nvs_or_kconfig(uint8_t out_mac[6])
     }
 }
 
+static void load_key_from_nvs(void)
+{
+    char hex[40] = {0};
+    size_t len = sizeof(hex);
+    nvs_handle_t h;
+    s_has_key = false;
+    memset(s_lmk, 0, sizeof(s_lmk));
+    if (nvs_open("adapter", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, "espnow_key", hex, &len) == ESP_OK &&
+            wireless_parse_hex16(hex, s_lmk) &&
+            !wireless_bytes_is_zero(s_lmk, WIRELESS_ESPNOW_KEY_LEN)) {
+            s_has_key = true;
+            ESP_LOGI(TAG, "Loaded AES-128 ESP-NOW key from NVS");
+        }
+        nvs_close(h);
+    }
+}
+
+static esp_err_t apply_peer_config(void)
+{
+    if (esp_now_is_peer_exist(s_peer_mac)) {
+        esp_now_del_peer(s_peer_mac);
+    }
+    esp_now_peer_info_t peer = {0};
+    memcpy(peer.peer_addr, s_peer_mac, 6);
+    peer.channel = CONFIG_HOST_ESPNOW_CHANNEL;
+    peer.ifidx = WIFI_IF_STA;
+    if (s_has_key && !wireless_mac_is_broadcast(s_peer_mac)) {
+        peer.encrypt = true;
+        memcpy(peer.lmk, s_lmk, WIRELESS_ESPNOW_KEY_LEN);
+    } else {
+        peer.encrypt = false;
+    }
+    return esp_now_add_peer(&peer);
+}
+
 esp_err_t transport_espnow_init(const transport_callbacks_t *cbs, char mac_str_out[18])
 {
     if (cbs) {
@@ -129,22 +167,20 @@ esp_err_t transport_espnow_init(const transport_callbacks_t *cbs, char mac_str_o
              CONFIG_HOST_ESPNOW_CHANNEL);
 
     load_peer_mac_from_nvs_or_kconfig(s_peer_mac);
+    load_key_from_nvs();
 
     ESP_ERROR_CHECK(esp_now_init());
+    ESP_ERROR_CHECK(esp_now_set_pmk((const uint8_t *)WIRELESS_DEFAULT_PMK));
     ESP_ERROR_CHECK(esp_now_register_send_cb(espnow_send_cb));
     ESP_ERROR_CHECK(esp_now_register_recv_cb(espnow_recv_cb));
 
-    esp_now_peer_info_t peer = {0};
-    memcpy(peer.peer_addr, s_peer_mac, 6);
-    peer.channel = CONFIG_HOST_ESPNOW_CHANNEL;
-    peer.ifidx = WIFI_IF_STA;
-    peer.encrypt = false;
-    ESP_ERROR_CHECK(esp_now_add_peer(&peer));
+    ESP_ERROR_CHECK(apply_peer_config());
     s_espnow_ready = true;
 
-    ESP_LOGI(TAG, "ESP-NOW peer configured: %02X:%02X:%02X:%02X:%02X:%02X",
+    ESP_LOGI(TAG, "ESP-NOW peer configured: %02X:%02X:%02X:%02X:%02X:%02X (AES-128=%s)",
              s_peer_mac[0], s_peer_mac[1], s_peer_mac[2],
-             s_peer_mac[3], s_peer_mac[4], s_peer_mac[5]);
+             s_peer_mac[3], s_peer_mac[4], s_peer_mac[5],
+             (s_has_key && !wireless_mac_is_broadcast(s_peer_mac)) ? "ON" : "OFF");
     return ESP_OK;
 }
 
@@ -268,15 +304,53 @@ esp_err_t transport_espnow_set_peer_mac(const char *mac_str)
     if (s_espnow_ready) {
         esp_now_del_peer(s_peer_mac);
         memcpy(s_peer_mac, new_mac, 6);
-        esp_now_peer_info_t peer = {0};
-        memcpy(peer.peer_addr, s_peer_mac, 6);
-        peer.channel = CONFIG_HOST_ESPNOW_CHANNEL;
-        peer.ifidx = WIFI_IF_STA;
-        peer.encrypt = false;
-        err = esp_now_add_peer(&peer);
+        err = apply_peer_config();
     } else {
         memcpy(s_peer_mac, new_mac, 6);
     }
     ESP_LOGI(TAG, "Updated paired Dongle MAC -> %s", canonical);
+    return err;
+}
+
+bool transport_espnow_is_encrypted(void)
+{
+    return s_has_key && !wireless_mac_is_broadcast(s_peer_mac);
+}
+
+esp_err_t transport_espnow_set_key(const char *hex32_or_off)
+{
+    if (!hex32_or_off) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t new_key[WIRELESS_ESPNOW_KEY_LEN] = {0};
+    bool enable = false;
+    if (strcmp(hex32_or_off, "OFF") == 0 || strcmp(hex32_or_off, "off") == 0) {
+        enable = false;
+    } else if (wireless_parse_hex16(hex32_or_off, new_key)) {
+        enable = !wireless_bytes_is_zero(new_key, WIRELESS_ESPNOW_KEY_LEN);
+    } else {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("adapter", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    if (enable) {
+        err = nvs_set_str(h, "espnow_key", hex32_or_off);
+    } else {
+        err = nvs_erase_key(h, "espnow_key");
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    }
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return err;
+
+    memcpy(s_lmk, new_key, WIRELESS_ESPNOW_KEY_LEN);
+    s_has_key = enable;
+    if (s_espnow_ready) {
+        err = apply_peer_config();
+    }
+    ESP_LOGI(TAG, "Updated ESP-NOW AES-128 encryption -> %s", enable ? "ON" : "OFF");
     return err;
 }

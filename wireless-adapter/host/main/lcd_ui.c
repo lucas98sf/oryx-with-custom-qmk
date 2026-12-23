@@ -50,6 +50,10 @@ static volatile bool s_manual_eco = false;
 static volatile bool s_idle_eco = false;
 static bool s_rssi_valid = false;
 static int8_t s_rssi_dbm = 0;
+static bool s_pwr_valid = false;
+static bool s_pwr_usb = true;
+static uint8_t s_pwr_pct = 100;
+static int s_pwr_mv = 0;
 static uint8_t s_rotation = 0; /* 0=0, 1=90, 2=180, 3=270 */
 static char s_mac_str[20] = "--:--:--:--:--:--";
 static char s_kb_oryx[12] = "";
@@ -293,17 +297,32 @@ static void lcd_redraw_hud_locked(void)
     lcd_draw_text(46, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
 
     if (!s_usb_conn) {
-        lcd_draw_text(54, BOT_BAR_Y + 6, "KB:WAIT USB...", 1, c_amber, c_bg);
+        lcd_draw_text(52, BOT_BAR_Y + 6, "KB:WAIT", 1, c_amber, c_bg);
     } else if (s_kb_oryx[0] && s_kb_qmk[0]) {
         char ver_buf[36];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s QMK:%s", s_kb_oryx, s_kb_qmk);
-        lcd_draw_text(54, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(52, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else if (s_kb_oryx[0]) {
         char ver_buf[28];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s", s_kb_oryx);
-        lcd_draw_text(54, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+        lcd_draw_text(52, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else {
-        lcd_draw_text(54, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
+        lcd_draw_text(52, BOT_BAR_Y + 6, "KB:OK", 1, c_green, c_bg);
+    }
+
+    if (s_pwr_valid) {
+        char pwr_buf[12];
+        uint16_t pwr_color;
+        if (s_pwr_usb) {
+            snprintf(pwr_buf, sizeof(pwr_buf), "USB");
+            pwr_color = rgb565_be(80, 195, 255); /* MAGI cyan */
+        } else {
+            snprintf(pwr_buf, sizeof(pwr_buf), "BAT:%u%%", (unsigned)s_pwr_pct);
+            pwr_color = (s_pwr_pct <= 15) ? c_crimson : ((s_pwr_pct < 30) ? c_amber : c_green);
+        }
+        int px = HOST_LCD_H_RES - (int)strlen(pwr_buf) * 6 - 4;
+        lcd_draw_text(px - 8, BOT_BAR_Y + 6, "|", 1, c_crimson, c_bg);
+        lcd_draw_text(px, BOT_BAR_Y + 6, pwr_buf, 1, pwr_color, c_bg);
     }
 }
 
@@ -480,6 +499,23 @@ void lcd_ui_set_rssi(int8_t rssi_dbm)
     s_rssi_dbm = rssi_dbm;
     s_rssi_valid = true;
     if (diff >= 2) {
+        lcd_redraw_hud_locked();
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    int diff = s_pwr_valid ? ((int)bat_pct - (int)s_pwr_pct) : 99;
+    if (diff < 0) diff = -diff;
+    bool changed = (!s_pwr_valid || s_pwr_usb != usb_powered || (!usb_powered && diff >= 2));
+    s_pwr_valid = true;
+    s_pwr_usb = usb_powered;
+    s_pwr_pct = bat_pct;
+    s_pwr_mv = bat_mv;
+    if (changed) {
         lcd_redraw_hud_locked();
     }
     xSemaphoreGive(s_mutex);
@@ -667,6 +703,7 @@ esp_err_t lcd_ui_init(void) { return ESP_OK; }
 void lcd_ui_set_mode(adapter_mode_t mode, const char *mac_str) { (void)mode; (void)mac_str; }
 void lcd_ui_set_radio_connected(bool connected) { (void)connected; }
 void lcd_ui_set_rssi(int8_t rssi_dbm) { (void)rssi_dbm; }
+void lcd_ui_set_power(bool usb_powered, uint8_t bat_pct, int bat_mv) { (void)usb_powered; (void)bat_pct; (void)bat_mv; }
 void lcd_ui_set_usb_connected(bool connected, const char *kb_serial) { (void)connected; (void)kb_serial; }
 void lcd_ui_show_switching(adapter_mode_t target_mode) { (void)target_mode; }
 void lcd_ui_show_banner(const char *line1, const char *line2, uint32_t hold_ms) { (void)line1; (void)line2; (void)hold_ms; }

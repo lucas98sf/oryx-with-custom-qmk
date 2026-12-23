@@ -13,8 +13,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
+#include "soc/rtc_cntl_reg.h"
+#include "soc/soc.h"
 #include "status_lcd.h"
+#include "usb_hid_device.h"
 #include "wireless_hid_proto.h"
+
+static void enter_rom_bootloader(void)
+{
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
+}
 
 static const char *TAG = "dongle_cli";
 
@@ -74,14 +83,37 @@ static void handle_cmd(char *line)
         char peer[18] = "00:00:00:00:00:00";
         espnow_rx_get_peer_mac(peer);
         uint32_t max_gif = s_gif_part ? s_gif_part->size : 0;
-        char resp[256];
+        char resp[320];
         snprintf(resp, sizeof(resp),
                  "OK {\"role\":\"dongle\",\"mode\":\"2.4GHz\",\"mac\":\"%s\",\"peer\":\"%s\","
-                 "\"custom_gif\":%s,\"gif_max\":%u,\"w\":80,\"h\":132}",
+                 "\"enc\":%s,\"bios\":%s,\"custom_gif\":%s,\"gif_max\":%u,\"w\":80,\"h\":132}",
                  s_own_mac, peer,
+                 espnow_rx_is_encrypted() ? "true" : "false",
+                 usb_hid_device_is_bios_mode() ? "true" : "false",
                  status_lcd_has_custom_gif() ? "true" : "false",
                  (unsigned)max_gif);
         reply_line(resp);
+    } else if (strncmp(line, "SET_KEY ", 8) == 0) {
+        esp_err_t err = espnow_rx_set_key(line + 8);
+        if (err == ESP_OK) {
+            reply_line(espnow_rx_is_encrypted() ? "OK KEY ON" : "OK KEY OFF");
+        } else {
+            reply_line("ERR INVALID_KEY");
+        }
+    } else if (strncmp(line, "SET_BIOS_MODE ", 14) == 0) {
+        int val = atoi(line + 14);
+        bool bios = (val != 0);
+        if (usb_hid_device_set_bios_mode(bios) == ESP_OK) {
+            reply_line(bios ? "OK BIOS 1" : "OK BIOS 0");
+            vTaskDelay(pdMS_TO_TICKS(150));
+            esp_restart();
+        } else {
+            reply_line("ERR NVS");
+        }
+    } else if (strcmp(line, "BOOTLOADER") == 0) {
+        reply_line("OK BOOTLOADER");
+        vTaskDelay(pdMS_TO_TICKS(120));
+        enter_rom_bootloader();
     } else if (strncmp(line, "SET_PEER ", 9) == 0) {
         const char *mac = line + 9;
         esp_err_t err = espnow_rx_set_peer_mac(mac);
@@ -190,8 +222,21 @@ static void serial_console_task(void *arg)
     static char line[CLI_LINE_MAX];
     size_t pos = 0;
     uint8_t rx[128];
+    uint32_t ticks_1200 = 0;
 
     while (1) {
+        /* 1200-baud touch triggers buttonless ROM download boot (avoids holding tiny BOOT button) */
+        cdc_line_coding_t lc = {0};
+        tud_cdc_get_line_coding(&lc);
+        if (lc.bit_rate == 1200) {
+            ticks_1200++;
+            if (!tud_cdc_connected() || ticks_1200 >= 25) { /* 25 * 10ms = 250ms */
+                enter_rom_bootloader();
+            }
+        } else {
+            ticks_1200 = 0;
+        }
+
         if (tud_cdc_available()) {
             uint32_t n = tud_cdc_read(rx, sizeof(rx));
             for (uint32_t i = 0; i < n; i++) {

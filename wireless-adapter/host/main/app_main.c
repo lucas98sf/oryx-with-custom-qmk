@@ -10,6 +10,7 @@
 #include "bsp/esp32_s3_usb_otg.h"
 #endif
 
+#include "battery_monitor.h"
 #include "hotkey_router.h"
 #include "lcd_ui.h"
 #include "mode_manager.h"
@@ -84,6 +85,24 @@ static void on_usb_conn_change(bool connected, const char *serial_str)
     lcd_ui_set_usb_connected(connected, serial_str);
 }
 
+static bool s_low_bat_eco_latched = false;
+
+static void on_power_update(bool usb_powered, uint8_t bat_pct, int bat_mv, int usb_mv)
+{
+    (void)usb_mv;
+    lcd_ui_set_power(usb_powered, bat_pct, bat_mv);
+    if (!usb_powered && bat_mv >= 2500 && bat_pct <= 15) {
+        if (!s_low_bat_eco_latched) {
+            s_low_bat_eco_latched = true;
+            ESP_LOGW(TAG, "Low battery (%u%%, %dmV) -> triggering Auto-Eco", (unsigned)bat_pct, bat_mv);
+            lcd_ui_set_idle_eco(true);
+            (void)usb_hid_host_set_eco_led(true);
+        }
+    } else if (usb_powered || bat_pct >= 20) {
+        s_low_bat_eco_latched = false;
+    }
+}
+
 void app_main(void)
 {
     /* 1. Route USB data & 5V VBUS to the USB-A Female host port immediately */
@@ -100,8 +119,9 @@ void app_main(void)
     /* 3. Load persisted operating mode (0 = 2.4GHz, 1..3 = BLE slots) */
     adapter_mode_t mode = mode_manager_load();
 
-    /* 4. Initialize 1.3" ST7789 LCD status UI */
+    /* 4. Initialize 1.3" ST7789 LCD status UI & onboard ADC1 battery/USB monitor */
     ESP_ERROR_CHECK_WITHOUT_ABORT(lcd_ui_init());
+    ESP_ERROR_CHECK_WITHOUT_ABORT(battery_monitor_start(on_power_update));
     (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
 
     /* 5. Start physical MENU button monitor for reboot-to-switch */

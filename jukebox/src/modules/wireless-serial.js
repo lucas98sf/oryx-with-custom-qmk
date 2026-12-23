@@ -23,20 +23,126 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
+function generateAesKeyHex() {
+  const key = new Uint8Array(16);
+  crypto.getRandomValues(key);
+  return Array.from(key, (b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
+}
+
+class SerialSession {
+  constructor(port) {
+    this.port = port;
+    this.reader = null;
+    this.writer = null;
+    this.readLoopActive = false;
+    this.lineBuf = "";
+    this.pendingResolve = null;
+    this.pendingTimer = null;
+  }
+
+  async open(baudRate = 115200) {
+    await this.port.open({ baudRate });
+    this.reader = this.port.readable.getReader();
+    this.writer = this.port.writable.getWriter();
+    this._startReadLoop();
+  }
+
+  _startReadLoop() {
+    this.readLoopActive = true;
+    const dec = new TextDecoder();
+    (async () => {
+      try {
+        while (this.readLoopActive && this.reader) {
+          const { value, done } = await this.reader.read();
+          if (done) break;
+          if (value) {
+            this.lineBuf += dec.decode(value, { stream: true });
+            const parts = this.lineBuf.split(/\r?\n/);
+            this.lineBuf = parts.pop() || "";
+            for (const p of parts) {
+              const clean = p.trim();
+              if ((clean.startsWith("OK ") || clean.startsWith("ERR ")) && this.pendingResolve) {
+                const res = this.pendingResolve;
+                this.pendingResolve = null;
+                if (this.pendingTimer) { clearTimeout(this.pendingTimer); this.pendingTimer = null; }
+                res(clean);
+              }
+            }
+          }
+        }
+      } catch {
+        // Port closed
+      } finally {
+        this.readLoopActive = false;
+      }
+    })();
+  }
+
+  async sendCmd(cmd, timeoutMs = 4000) {
+    if (!this.writer) throw new Error("Not connected");
+    if (this.pendingResolve) throw new Error("Another serial command is in flight");
+    const enc = new TextEncoder();
+    const wait = new Promise((resolve, reject) => {
+      this.pendingResolve = resolve;
+      this.pendingTimer = setTimeout(() => {
+        this.pendingResolve = null;
+        reject(new Error(`Timeout waiting for reply to: ${cmd.split(" ")[0]}`));
+      }, timeoutMs);
+    });
+    await this.writer.write(enc.encode(cmd + "\n"));
+    const reply = await wait;
+    if (reply.startsWith("ERR ")) throw new Error(reply);
+    return reply.slice(3);
+  }
+
+  async uploadGif(bin, onProgress = () => {}) {
+    const crcHex = ieeeCrc32(bin).toString(16).toUpperCase().padStart(8, "0");
+    onProgress(1);
+    await this.sendCmd(`GIF_BEGIN ${bin.length} ${crcHex}`, 15000);
+    const CHUNK = 720; // 720 raw bytes -> 960 Base64 chars (< 1536B line buffer)
+    for (let off = 0; off < bin.length; off += CHUNK) {
+      const slice = bin.subarray(off, Math.min(off + CHUNK, bin.length));
+      await this.sendCmd("GIF_DATA " + bytesToBase64(slice), 5000);
+      onProgress(Math.round(((off + slice.length) / bin.length) * 95));
+    }
+    await this.sendCmd("GIF_END", 10000);
+    onProgress(100);
+    return crcHex;
+  }
+
+  async close() {
+    this.readLoopActive = false;
+    if (this.pendingTimer) { clearTimeout(this.pendingTimer); this.pendingTimer = null; }
+    try { if (this.reader) await this.reader.cancel(); } catch {}
+    try { if (this.reader) this.reader.releaseLock(); } catch {}
+    try { if (this.writer) this.writer.releaseLock(); } catch {}
+    try { if (this.port) await this.port.close(); } catch {}
+    this.reader = null;
+    this.writer = null;
+  }
+}
+
 export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
   const statusBadge = document.getElementById("serialStatusBadge");
   const infoReadout = document.getElementById("serialInfoReadout");
   const btnConnect = document.getElementById("btnSerialConnect");
   const btnDisconnect = document.getElementById("btnSerialDisconnect");
+  const btnAutoPair = document.getElementById("btnSerialAutoPair");
+  const btnUploadBothGifs = document.getElementById("btnSerialUploadBothGifs");
   const btnInfo = document.getElementById("btnSerialInfo");
   const txtPeerMac = document.getElementById("txtSerialPeerMac");
   const btnSetPeer = document.getElementById("btnSerialSetPeer");
   const numAutoEco = document.getElementById("numSerialAutoEco");
   const btnSetAutoEco = document.getElementById("btnSerialSetAutoEco");
+  const txtAesKey = document.getElementById("txtSerialAesKey");
+  const btnSetKey = document.getElementById("btnSerialSetKey");
+  const btnDisableEnc = document.getElementById("btnSerialDisableEnc");
   const btnClearBonds = document.getElementById("btnSerialClearBonds");
   const btnUploadHostGif = document.getElementById("btnSerialUploadHostGif");
   const btnUploadDongleGif = document.getElementById("btnSerialUploadDongleGif");
   const btnClearGif = document.getElementById("btnSerialClearGif");
+  const btnBootloader = document.getElementById("btnSerialBootloader");
+  const btnToggleBios = document.getElementById("btnSerialToggleBios");
   const btnReboot = document.getElementById("btnSerialReboot");
   const progWrap = document.getElementById("serialProgressWrap");
   const progBar = document.getElementById("serialProgressBar");
@@ -44,14 +150,8 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
 
   if (!btnConnect) return {};
 
-  let port = null;
-  let reader = null;
-  let writer = null;
-  let readLoopActive = false;
-  let lineBuf = "";
-  let pendingResolve = null;
-  let pendingTimer = null;
-  let currentRole = null;
+  let session = null;
+  let currentInfo = null;
 
   function log(msg) {
     const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
@@ -64,120 +164,71 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
 
   function setProgress(pct) {
     if (!progWrap || !progBar) return;
-    progWrap.style.display = pct > 0 && pct < 100 ? "block" : (pct === 100 ? "block" : "none");
+    progWrap.style.display = pct > 0 ? "block" : "none";
     progBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
   }
 
   function setConnectedUi(connected) {
+    const role = currentInfo?.role || "";
     if (statusBadge) {
-      statusBadge.textContent = connected ? `SERIAL: ${currentRole ? currentRole.toUpperCase() : "CONNECTED"}` : "SERIAL: OFF";
+      statusBadge.textContent = connected ? `SERIAL: ${role ? role.toUpperCase() : "CONNECTED"}` : "SERIAL: OFF";
       statusBadge.className = "badge " + (connected ? "ok" : "warn");
     }
     btnConnect.disabled = connected;
     btnDisconnect.disabled = !connected;
-    [btnInfo, btnSetPeer, btnSetAutoEco, btnClearBonds, btnUploadHostGif, btnUploadDongleGif, btnClearGif, btnReboot].forEach(
-      (b) => { if (b) b.disabled = !connected; }
-    );
-  }
-
-  function handleLine(line) {
-    const clean = line.trim();
-    if (!clean) return;
-    if ((clean.startsWith("OK ") || clean.startsWith("ERR ")) && pendingResolve) {
-      const res = pendingResolve;
-      pendingResolve = null;
-      if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
-      res(clean);
-    }
-  }
-
-  async function startReadLoop() {
-    readLoopActive = true;
-    const dec = new TextDecoder();
-    try {
-      while (readLoopActive && reader) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) {
-          lineBuf += dec.decode(value, { stream: true });
-          const parts = lineBuf.split(/\r?\n/);
-          lineBuf = parts.pop() || "";
-          for (const p of parts) handleLine(p);
-        }
-      }
-    } catch {
-      // Port closed
-    } finally {
-      readLoopActive = false;
-    }
-  }
-
-  async function sendCmd(cmd, timeoutMs = 4000) {
-    if (!writer) throw new Error("Not connected");
-    if (pendingResolve) throw new Error("Another serial command is in flight");
-    const enc = new TextEncoder();
-    const wait = new Promise((resolve, reject) => {
-      pendingResolve = resolve;
-      pendingTimer = setTimeout(() => {
-        pendingResolve = null;
-        reject(new Error(`Timeout waiting for reply to: ${cmd.split(" ")[0]}`));
-      }, timeoutMs);
-    });
-    await writer.write(enc.encode(cmd + "\n"));
-    const reply = await wait;
-    if (reply.startsWith("ERR ")) {
-      throw new Error(reply);
-    }
-    return reply.slice(3);
+    [
+      btnInfo, btnSetPeer, btnSetAutoEco, btnSetKey, btnDisableEnc,
+      btnClearBonds, btnUploadHostGif, btnUploadDongleGif, btnClearGif,
+      btnBootloader, btnToggleBios, btnReboot,
+    ].forEach((b) => { if (b) b.disabled = !connected; });
   }
 
   async function disconnect() {
-    readLoopActive = false;
-    try { if (reader) await reader.cancel(); } catch {}
-    try { if (reader) reader.releaseLock(); } catch {}
-    try { if (writer) writer.releaseLock(); } catch {}
-    try { if (port) await port.close(); } catch {}
-    reader = null;
-    writer = null;
-    port = null;
-    currentRole = null;
+    if (session) {
+      await session.close();
+      session = null;
+    }
+    currentInfo = null;
     setConnectedUi(false);
     log("Disconnected.");
   }
 
   async function fetchInfo() {
-    const raw = await sendCmd("INFO");
+    if (!session) throw new Error("Not connected");
+    const raw = await session.sendCmd("INFO");
     const info = JSON.parse(raw);
-    currentRole = info.role || "device";
+    currentInfo = info;
     setConnectedUi(true);
     if (txtPeerMac && info.peer) txtPeerMac.value = info.peer;
     if (numAutoEco && typeof info.auto_eco === "number") numAutoEco.value = String(info.auto_eco);
     if (infoReadout) {
-      infoReadout.textContent = `${info.role.toUpperCase()} | MAC ${info.mac} | PEER ${info.peer} | ${info.custom_gif ? "CUSTOM ZGIF" : "BUILT-IN"} (${info.w}×${info.h})`;
+      const parts = [
+        info.role.toUpperCase(),
+        `MAC ${info.mac}`,
+        `PEER ${info.peer}`,
+        info.enc ? "AES-128" : "OPEN",
+      ];
+      if (typeof info.usb === "boolean") {
+        parts.push(info.usb ? `USB (${(info.usb_mv / 1000).toFixed(2)}V)` : `BAT ${info.bat_pct}% (${(info.bat_mv / 1000).toFixed(2)}V)`);
+      }
+      if (typeof info.bios === "boolean") {
+        parts.push(info.bios ? "BIOS BOOT" : "NORMAL USB");
+      }
+      parts.push(`${info.custom_gif ? "CUSTOM ZGIF" : "BUILT-IN"} (${info.w}×${info.h})`);
+      infoReadout.textContent = parts.join(" | ");
     }
     log(`INFO: ${raw}`);
+    return info;
   }
 
   async function uploadGif(target) {
+    if (!session) throw new Error("Not connected");
     if (!getZgifBinary) throw new Error("GIF encoder not wired");
     const bin = getZgifBinary(target);
-    if (!bin || !bin.length) {
-      throw new Error("Load a GIF or image first in section 01 above!");
-    }
-    const crcHex = ieeeCrc32(bin).toString(16).toUpperCase().padStart(8, "0");
-    log(`Starting ZGIF upload for ${target.toUpperCase()} (${Math.round(bin.length / 1024)} KB, CRC=${crcHex})...`);
-    setProgress(1);
-    await sendCmd(`GIF_BEGIN ${bin.length} ${crcHex}`, 15000);
-
-    const CHUNK = 720; // 720 raw bytes -> 960 Base64 chars (well under 1536B line buffer)
-    for (let off = 0; off < bin.length; off += CHUNK) {
-      const slice = bin.subarray(off, Math.min(off + CHUNK, bin.length));
-      await sendCmd("GIF_DATA " + bytesToBase64(slice), 5000);
-      setProgress(Math.round(((off + slice.length) / bin.length) * 95));
-    }
-    await sendCmd("GIF_END", 10000);
-    setProgress(100);
-    log(`ZGIF UPLOAD COMPLETE (${target.toUpperCase()}). Animation reloaded live!`);
+    if (!bin || !bin.length) throw new Error("Load a GIF or image first in section 01 above!");
+    log(`Uploading ZGIF for ${target.toUpperCase()} (${Math.round(bin.length / 1024)} KB)...`);
+    const crcHex = await session.uploadGif(bin, setProgress);
+    log(`ZGIF UPLOAD COMPLETE (${target.toUpperCase()}, CRC=${crcHex}).`);
     await fetchInfo().catch(() => {});
   }
 
@@ -187,11 +238,9 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
       return;
     }
     try {
-      port = await navigator.serial.requestPort();
-      await port.open({ baudRate: 115200 });
-      reader = port.readable.getReader();
-      writer = port.writable.getWriter();
-      startReadLoop();
+      const port = await navigator.serial.requestPort();
+      session = new SerialSession(port);
+      await session.open(115200);
       setConnectedUi(true);
       log("Connected at 115200 baud. Querying INFO...");
       await fetchInfo();
@@ -201,37 +250,142 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     }
   });
 
+  if (btnAutoPair) {
+    btnAutoPair.addEventListener("click", async () => {
+      if (!("serial" in navigator)) {
+        log("ERROR: Web Serial is not supported in this browser.");
+        return;
+      }
+      if (session) await disconnect();
+      let sA = null, sB = null;
+      try {
+        log("Step 1/2: Select your HOST board (CH340K / COM5)...");
+        sA = new SerialSession(await navigator.serial.requestPort());
+        await sA.open(115200);
+        const infoA = JSON.parse(await sA.sendCmd("INFO"));
+
+        log("Step 2/2: Select your DONGLE board (Moonlander CDC / COM9)...");
+        sB = new SerialSession(await navigator.serial.requestPort());
+        await sB.open(115200);
+        const infoB = JSON.parse(await sB.sendCmd("INFO"));
+
+        const hostS = infoA.role === "host" ? sA : (infoB.role === "host" ? sB : null);
+        const dglS = infoA.role === "dongle" ? sA : (infoB.role === "dongle" ? sB : null);
+        const hostInfo = infoA.role === "host" ? infoA : infoB;
+        const dglInfo = infoA.role === "dongle" ? infoA : infoB;
+        if (!hostS || !dglS) {
+          throw new Error(`Expected one host and one dongle, got '${infoA.role}' and '${infoB.role}'.`);
+        }
+
+        const keyHex = (txtAesKey?.value || "").trim().toUpperCase() || generateAesKeyHex();
+        if (txtAesKey) txtAesKey.value = keyHex;
+
+        await hostS.sendCmd(`SET_PEER ${dglInfo.mac}`);
+        await dglS.sendCmd(`SET_PEER ${hostInfo.mac}`);
+        await hostS.sendCmd(`SET_KEY ${keyHex}`);
+        await dglS.sendCmd(`SET_KEY ${keyHex}`);
+        log(`AUTO-PAIR OK! Host (${hostInfo.mac}) <-> Dongle (${dglInfo.mac}) encrypted with AES-128.`);
+      } catch (err) {
+        log("AUTO-PAIR ERROR: " + err.message);
+      } finally {
+        if (sA) await sA.close();
+        if (sB) await sB.close();
+      }
+    });
+  }
+
+  if (btnUploadBothGifs) {
+    btnUploadBothGifs.addEventListener("click", async () => {
+      if (!("serial" in navigator)) {
+        log("ERROR: Web Serial is not supported in this browser.");
+        return;
+      }
+      const hostBin = getZgifBinary?.("host");
+      const dglBin = getZgifBinary?.("dongle");
+      if (!hostBin || !dglBin) {
+        log("ERROR: Load a GIF or image in section 01 first!");
+        return;
+      }
+      if (session) await disconnect();
+      let sA = null, sB = null;
+      try {
+        log("Dual GIF 1/2: Select your HOST board...");
+        sA = new SerialSession(await navigator.serial.requestPort());
+        await sA.open(115200);
+        const infoA = JSON.parse(await sA.sendCmd("INFO"));
+
+        log("Dual GIF 2/2: Select your DONGLE board...");
+        sB = new SerialSession(await navigator.serial.requestPort());
+        await sB.open(115200);
+        const infoB = JSON.parse(await sB.sendCmd("INFO"));
+
+        const hostS = infoA.role === "host" ? sA : (infoB.role === "host" ? sB : null);
+        const dglS = infoA.role === "dongle" ? sA : (infoB.role === "dongle" ? sB : null);
+        if (!hostS || !dglS) {
+          throw new Error(`Expected one host and one dongle, got '${infoA.role}' and '${infoB.role}'.`);
+        }
+
+        log(`Uploading Host ZGIF (${Math.round(hostBin.length / 1024)} KB)...`);
+        await hostS.uploadGif(hostBin, (p) => setProgress(Math.round(p * 0.5)));
+        log(`Uploading Dongle ZGIF (${Math.round(dglBin.length / 1024)} KB)...`);
+        await dglS.uploadGif(dglBin, (p) => setProgress(50 + Math.round(p * 0.5)));
+        setProgress(100);
+        log("DUAL GIF UPLOAD COMPLETE! Both LCDs reloaded live.");
+      } catch (err) {
+        setProgress(0);
+        log("DUAL GIF ERROR: " + err.message);
+      } finally {
+        if (sA) await sA.close();
+        if (sB) await sB.close();
+      }
+    });
+  }
+
   btnDisconnect.addEventListener("click", disconnect);
   btnInfo.addEventListener("click", () => fetchInfo().catch((e) => log("ERROR: " + e.message)));
 
   btnSetPeer.addEventListener("click", async () => {
-    const mac = (txtPeerMac.value || "").trim().toUpperCase();
     try {
-      const r = await sendCmd(`SET_PEER ${mac}`);
+      const r = await session.sendCmd(`SET_PEER ${(txtPeerMac.value || "").trim().toUpperCase()}`);
       log(`SET_PEER OK -> ${r}`);
       await fetchInfo().catch(() => {});
-    } catch (e) {
-      log("ERROR: " + e.message);
-    }
+    } catch (e) { log("ERROR: " + e.message); }
   });
 
   btnSetAutoEco.addEventListener("click", async () => {
-    const sec = parseInt(numAutoEco.value, 10) || 0;
     try {
-      const r = await sendCmd(`SET_AUTO_ECO ${sec}`);
+      const r = await session.sendCmd(`SET_AUTO_ECO ${parseInt(numAutoEco.value, 10) || 0}`);
       log(`SET_AUTO_ECO OK -> ${r}`);
-    } catch (e) {
-      log("ERROR: " + e.message);
-    }
+    } catch (e) { log("ERROR: " + e.message); }
   });
+
+  if (btnSetKey) {
+    btnSetKey.addEventListener("click", async () => {
+      try {
+        const keyHex = (txtAesKey?.value || "").trim().toUpperCase() || generateAesKeyHex();
+        if (txtAesKey) txtAesKey.value = keyHex;
+        const r = await session.sendCmd(`SET_KEY ${keyHex}`);
+        log(`SET_KEY OK -> ${r} (save this exact key on both boards!)`);
+        await fetchInfo().catch(() => {});
+      } catch (e) { log("ERROR: " + e.message); }
+    });
+  }
+
+  if (btnDisableEnc) {
+    btnDisableEnc.addEventListener("click", async () => {
+      try {
+        const r = await session.sendCmd("SET_KEY OFF");
+        log(`SET_KEY OK -> ${r}`);
+        await fetchInfo().catch(() => {});
+      } catch (e) { log("ERROR: " + e.message); }
+    });
+  }
 
   btnClearBonds.addEventListener("click", async () => {
     try {
-      const r = await sendCmd("CLEAR_BONDS");
+      const r = await session.sendCmd("CLEAR_BONDS");
       log(`CLEAR_BONDS OK -> ${r}`);
-    } catch (e) {
-      log("ERROR: " + e.message);
-    }
+    } catch (e) { log("ERROR: " + e.message); }
   });
 
   btnUploadHostGif.addEventListener("click", () => uploadGif("host").catch((e) => { setProgress(0); log("ERROR: " + e.message); }));
@@ -239,17 +393,36 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
 
   btnClearGif.addEventListener("click", async () => {
     try {
-      const r = await sendCmd("GIF_CLEAR", 10000);
+      const r = await session.sendCmd("GIF_CLEAR", 10000);
       log(`GIF_CLEAR OK -> ${r} (reverted to built-in animation)`);
       await fetchInfo().catch(() => {});
-    } catch (e) {
-      log("ERROR: " + e.message);
-    }
+    } catch (e) { log("ERROR: " + e.message); }
   });
+
+  if (btnBootloader) {
+    btnBootloader.addEventListener("click", async () => {
+      try {
+        await session.sendCmd("BOOTLOADER", 2000);
+        log("Dongle rebooting into ROM Download Bootloader (ready to flash without BOOT button)!");
+      } catch (e) { log("INFO: " + e.message); }
+      await disconnect();
+    });
+  }
+
+  if (btnToggleBios) {
+    btnToggleBios.addEventListener("click", async () => {
+      try {
+        const next = currentInfo?.bios ? 0 : 1;
+        await session.sendCmd(`SET_BIOS_MODE ${next}`, 2000);
+        log(`Dongle switching to ${next ? "BIOS BOOT (pure boot keyboard, no CDC)" : "NORMAL"} mode and rebooting...`);
+      } catch (e) { log("ERROR: " + e.message); }
+      await disconnect();
+    });
+  }
 
   btnReboot.addEventListener("click", async () => {
     try {
-      await sendCmd("REBOOT", 2000);
+      await session.sendCmd("REBOOT", 2000);
       log("Device rebooting...");
     } catch {}
     await disconnect();

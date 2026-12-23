@@ -21,6 +21,7 @@ static QueueHandle_t s_rawhid_in_queue = NULL;
 static volatile uint8_t s_led_mask = 0;
 static volatile int64_t s_last_rx_us = 0;
 static volatile bool s_pending_lcd_flip = false;
+static volatile bool s_pending_bios_toggle = false;
 
 static void on_pc_led_update(uint8_t led_mask)
 {
@@ -71,6 +72,8 @@ static void on_espnow_cmd(wireless_cmd_t cmd)
 {
     if (cmd == WIRELESS_CMD_DONGLE_FLIP_LCD) {
         s_pending_lcd_flip = true;
+    } else if (cmd == WIRELESS_CMD_DONGLE_TOGGLE_BIOS) {
+        s_pending_bios_toggle = true;
     }
 }
 
@@ -128,10 +131,17 @@ static void status_ui_task(void *arg)
             status_led_set_rgb(0, 12, 40, 4);     /* Blue: Mounted, idle */
         }
 
-        /* Handle any queued remote LCD flip command outside the Wi-Fi RX callback */
+        /* Handle any queued remote commands outside the Wi-Fi RX callback */
         if (s_pending_lcd_flip) {
             s_pending_lcd_flip = false;
             status_lcd_flip_180();
+        }
+        if (s_pending_bios_toggle) {
+            s_pending_bios_toggle = false;
+            bool next_bios = !usb_hid_device_is_bios_mode();
+            (void)usb_hid_device_set_bios_mode(next_bios);
+            vTaskDelay(pdMS_TO_TICKS(150));
+            esp_restart();
         }
 
         /* Update 0.96" ST7735 LCD (only redraws on change) */

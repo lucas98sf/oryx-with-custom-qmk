@@ -71,17 +71,23 @@ jobs:
           printf "✨(oryx): %s\n" "$CHANGE_DESCRIPTION" | git commit -F - || echo "No layout change"
           git push
 
-      - name: Merge Oryx with custom QMK
+      - name: Merge Oryx with custom QMK (zero-conflict patcher)
         run: |
           git fetch origin main
           git checkout -B main origin/main
-          git merge -Xignore-all-space oryx
+          git merge --no-commit -s ours oryx || true
+          git checkout oryx -- "${{ github.event.inputs.layout_id }}/keymap.c" "${{ github.event.inputs.layout_id }}/config.h" "${{ github.event.inputs.layout_id }}/rules.mk"
+          python3 scripts/apply_custom_qmk.py "${{ github.event.inputs.layout_id }}"
+          git add "${{ github.event.inputs.layout_id }}"
+          git commit -m "merge: sync Oryx layout and re-apply custom QMK hooks" || echo "Already up to date"
           git push
 
       - name: Verify custom QMK hooks survived merge
         run: |
-          keymap="${{ github.event.inputs.layout_id }}/keymap.c"
-          rules="${{ github.event.inputs.layout_id }}/rules.mk"
+          layout="${{ github.event.inputs.layout_id }}"
+          keymap="${layout}/keymap.c"
+          inc="${layout}/jukebox_custom.inc"
+          rules="${layout}/rules.mk"
           fail=0
           for i in 1 2 3 4 5 6 7 8 9 10; do
             if ! grep -q "PLAY_SLOT_${i}" "$keymap"; then
@@ -89,9 +95,13 @@ jobs:
               fail=1
             fi
           done
-          for sym in STOP_SONG JUKEBOX_CMD_SLOT_READ led_update_user; do
-            if ! grep -q "$sym" "$keymap"; then
-              echo "::error::Missing ${sym} in ${keymap}"
+          if ! grep -q "STOP_SONG" "$keymap"; then
+            echo "::error::Missing STOP_SONG in ${keymap}"
+            fail=1
+          fi
+          for sym in JUKEBOX_CMD_SLOT_READ led_update_user __wrap_raw_hid_receive; do
+            if ! grep -q "$sym" "$keymap" "$inc"; then
+              echo "::error::Missing ${sym} in ${keymap} / ${inc}"
               fail=1
             fi
           done
@@ -103,7 +113,7 @@ jobs:
             echo "::error::Oryx merge dropped custom QMK hooks — aborting firmware build."
             exit 1
           fi
-          echo "All custom QMK hooks verified in ${keymap} and ${rules}."
+          echo "All custom QMK hooks verified in ${keymap}, ${inc}, and ${rules}."
 
       - name: Update QMK firmware submodule to latest version (${{ steps.download-layout-source.outputs.firmware_version }})
         run: |

@@ -12,7 +12,9 @@ CONFIG_FREERTOS_HZ=1000
 # Bluetooth not needed on PC Dongle
 CONFIG_BT_ENABLED=n
 
-# TinyUSB Device (ITF 0 = Composite HID (Keyboard + Mouse + Consumer), ITF 1 = Raw HID, ITF 2-3 = CDC)
-CONFIG_TINYUSB_HID_COUNT=2
+# TinyUSB Device (max capacity 3 HID + 1 CDC; active descriptor stays <= 4 data IN EPs in BOTH modes)
+# Normal mode: ITF 0 = Composite HID (Kbd+Mouse+Consumer), ITF 1 = Raw HID, ITF 2-3 = CDC (4 data IN EPs)
+# BIOS mode:   ITF 0 = Pure Boot Kbd, ITF 1 = Mouse+Consumer, ITF 2 = Raw HID (3 data IN EPs, no CDC)
+CONFIG_TINYUSB_HID_COUNT=3
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_COUNT=1

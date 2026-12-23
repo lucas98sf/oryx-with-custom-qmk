@@ -116,8 +116,15 @@ typedef enum {
 } wireless_pkt_type_t;
 
 typedef enum {
-    WIRELESS_CMD_DONGLE_FLIP_LCD = 0x01, /* Toggle Dongle LCD 180 degrees & persist in NVS */
+    WIRELESS_CMD_DONGLE_FLIP_LCD    = 0x01, /* Toggle Dongle LCD 180 degrees & persist in NVS */
+    WIRELESS_CMD_DONGLE_TOGGLE_BIOS = 0x02, /* Toggle Dongle BIOS Boot Keyboard mode & reboot */
 } wireless_cmd_t;
+
+/**
+ * ESP-NOW AES-128 encryption defaults (16-byte PMK + optional NVS-provisioned LMK).
+ */
+#define WIRELESS_ESPNOW_KEY_LEN 16
+#define WIRELESS_DEFAULT_PMK    "ML-EVA02-PMK-V1!" /* 16 ASCII bytes */
 
 /**
  * On-air ESP-NOW frame (16 bytes total, well under 250-byte ESP-NOW limit).
@@ -177,6 +184,48 @@ static inline bool wireless_parse_mac_str(const char *str, uint8_t out_mac[6])
 static inline bool wireless_mac_is_zero(const uint8_t mac[6])
 {
     return (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) == 0;
+}
+
+static inline bool wireless_mac_is_broadcast(const uint8_t mac[6])
+{
+    return (mac[0] & mac[1] & mac[2] & mac[3] & mac[4] & mac[5]) == 0xFF;
+}
+
+static inline bool wireless_bytes_is_zero(const uint8_t *buf, size_t len)
+{
+    uint8_t acc = 0;
+    for (size_t i = 0; i < len; i++) {
+        acc |= buf[i];
+    }
+    return acc == 0;
+}
+
+static inline int wireless_hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/**
+ * Parse a 32-character hex string into a 16-byte key.
+ * Returns true on success (exact 32 hex chars).
+ */
+static inline bool wireless_parse_hex16(const char *hex32, uint8_t out[WIRELESS_ESPNOW_KEY_LEN])
+{
+    if (!hex32 || !out) {
+        return false;
+    }
+    for (int i = 0; i < WIRELESS_ESPNOW_KEY_LEN; i++) {
+        int hi = wireless_hex_nibble(hex32[i * 2]);
+        int lo = wireless_hex_nibble(hex32[i * 2 + 1]);
+        if (hi < 0 || lo < 0) {
+            return false;
+        }
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return hex32[WIRELESS_ESPNOW_KEY_LEN * 2] == '\0';
 }
 
 #ifdef __cplusplus

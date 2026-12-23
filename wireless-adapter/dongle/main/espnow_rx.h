@@ -43,6 +43,8 @@ esp_err_t espnow_rx_send_heartbeat(void);
  */
 void      espnow_rx_get_peer_mac(char mac_str_out[18]);
 esp_err_t espnow_rx_set_peer_mac(const char *mac_str);
+bool      espnow_rx_is_encrypted(void);
+esp_err_t espnow_rx_set_key(const char *hex32_or_off);
 
 #ifdef __cplusplus
 }

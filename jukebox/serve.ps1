@@ -50,7 +50,7 @@ function Get-WirelessPorts {
         $com = $m.Value
         $all += @{ port = $com; name = $p.Name }
         if ($p.Name -match 'CH340|USB-SERIAL') { $hostPort = $com }
-        if ($p.DeviceID -like '*303A*') { $donglePort = $com }
+        if ($p.DeviceID -like '*303A*' -or $p.DeviceID -like '*3297*1969*') { $donglePort = $com }
     }
     return @{
         hostPort = $hostPort
@@ -204,6 +204,30 @@ try {
                     $out = ($proc.StandardOutput.ReadToEnd() + "`n" + $proc.StandardError.ReadToEnd()).Trim()
                     $proc.WaitForExit()
                     Send-Json -Stream $stream -Obj @{ ok = ($proc.ExitCode -eq 0); output = $out; url = "https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" } -Status ($(if ($proc.ExitCode -eq 0) { 200 } else { 500 }))
+                } catch {
+                    Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
+                }
+            } elseif ($method -eq "GET" -and $reqPath -eq "/api/oryx/latest-bin") {
+                try {
+                    $runId = (& gh run list -R lucas98sf/oryx-with-custom-qmk -w fetch-and-build-layout.yml -s success -L 1 --json databaseId --jq '.[0].databaseId' 2>&1).Trim()
+                    if (-not $runId -or $runId -notmatch '^\d+$') {
+                        Send-Json -Stream $stream -Obj @{ ok = $false; output = "No successful workflow run found yet." } -Status 404
+                    } else {
+                        $outDir = Join-Path $repoRoot "build\latest-firmware"
+                        if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+                        New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+                        & gh run download $runId -R lucas98sf/oryx-with-custom-qmk -D $outDir | Out-Null
+                        $bin = Get-ChildItem -Path $outDir -Recurse -Filter "*.bin" | Select-Object -First 1
+                        if ($bin) {
+                            $binBytes = [System.IO.File]::ReadAllBytes($bin.FullName)
+                            $headerText = "HTTP/1.1 200 OK`r`nContent-Type: application/octet-stream`r`nContent-Length: $($binBytes.Length)`r`nX-Firmware-Name: $($bin.Name)`r`nX-Run-Id: $runId`r`nCache-Control: no-cache`r`nConnection: close`r`n`r`n"
+                            $header = [System.Text.Encoding]::ASCII.GetBytes($headerText)
+                            $stream.Write($header, 0, $header.Length)
+                            $stream.Write($binBytes, 0, $binBytes.Length)
+                        } else {
+                            Send-Json -Stream $stream -Obj @{ ok = $false; output = "Artifact downloaded ($outDir), but no .bin found." } -Status 500
+                        }
+                    }
                 } catch {
                     Send-Json -Stream $stream -Obj @{ ok = $false; output = $_.Exception.Message } -Status 500
                 }
