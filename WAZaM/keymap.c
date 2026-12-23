@@ -160,7 +160,6 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
             rgblight_mode(1);
         }
         return false;
-
     case STOP_SONG:
     case PLAY_SLOT_1 ... PLAY_SLOT_10:
       return jukebox_process_record_hook(keycode, record);
