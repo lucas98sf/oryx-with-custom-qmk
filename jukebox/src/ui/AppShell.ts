@@ -147,10 +147,10 @@ export const AppShell = Html.component({
             h.span
               .attr("id", "siteBuildBadge")
               .class("badge build")
-              .attr("title", `GitHub Pages deployment build ${model.siteBuild} (Bun + TypeScript 7 + Effect UI)`)
+              .attr("title", `GitHub Pages deployment build ${model.siteBuild}`)
               .children(`WEB: ${model.siteBuild}`)
           ),
-          h.div.class("brand-sub").children("MAGI SUBSYSTEM: AUDIO JUKEBOX // WIRELESS DUAL-LCD // ORYX LAYOUT // EFFECT UI + TS7")
+          h.div.class("brand-sub").children("MAGI SUBSYSTEM: AUDIO JUKEBOX // WIRELESS DUAL-LCD // ORYX LAYOUT")
         ),
         h.div.class("btn-row").children(
           h.button

@@ -22,8 +22,10 @@
   --text-strong:   #ffffff;
   --muted:         #8f8784;
   --code-bg:       #050506;
-  --mono:          "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-  --sans:          "Segoe UI", Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --eva-serif:     "Noto Serif JP", "Times New Roman", Georgia, serif;
+  --display:       "Barlow Condensed", "DIN Condensed", "Arial Narrow", sans-serif;
+  --mono:          "Share Tech Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --sans:          "Barlow", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 body[data-theme="eva01"] {
@@ -77,10 +79,10 @@ header.nerv-header {
 
 .brand-title {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 1.08rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-family: var(--display);
+  font-size: 1.38rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   display: flex;
   flex-wrap: wrap;
@@ -91,6 +93,13 @@ header.nerv-header {
 
 .brand-unit {
   color: var(--accent);
+  font-family: var(--eva-serif);
+  font-weight: 900;
+  font-size: 1.48rem;
+  letter-spacing: -0.02em;
+  display: inline-block;
+  transform: scaleX(0.84);
+  transform-origin: left center;
 }
 
 .brand-sub {
@@ -155,10 +164,10 @@ header.nerv-header {
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 0.8rem;
+  font-family: var(--display);
+  font-size: 0.96rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
   transition: background-color 0.1s, color 0.1s;
@@ -202,9 +211,10 @@ header.nerv-header {
   margin: 0;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
-  font-family: var(--mono);
-  font-size: 0.85rem;
-  letter-spacing: 0.06em;
+  font-family: var(--display);
+  font-size: 1.04rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--accent-2);
   display: flex;
