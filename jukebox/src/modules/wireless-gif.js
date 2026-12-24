@@ -316,11 +316,12 @@ export function initWirelessStudio() {
   }
 
   function updateFlashButtons() {
-    btnFlashHost.disabled = !localServerOk;
-    btnFlashDongle.disabled = !localServerOk;
+    if (btnFlashHost) btnFlashHost.disabled = !localServerOk;
+    if (btnFlashDongle) btnFlashDongle.disabled = !localServerOk;
   }
 
   async function refreshLocalStatus() {
+    if (!localApiBadge) return;
     try {
       const r = await fetch("/api/wireless/status");
       if (!r.ok) throw new Error("not local");
@@ -418,9 +419,9 @@ export function initWirelessStudio() {
     downloadText("asuka_dongle_anim.h", buildIndexedHeader("asuka_dongle", 80, 132, parseInt(rngDongleCropY.value, 10) / 100));
   });
 
-  btnRefreshPorts.addEventListener("click", refreshLocalStatus);
-  btnFlashHost.addEventListener("click", () => saveAndFlash("host"));
-  btnFlashDongle.addEventListener("click", () => saveAndFlash("dongle"));
+  if (btnRefreshPorts) btnRefreshPorts.addEventListener("click", refreshLocalStatus);
+  if (btnFlashHost) btnFlashHost.addEventListener("click", () => saveAndFlash("host"));
+  if (btnFlashDongle) btnFlashDongle.addEventListener("click", () => saveAndFlash("dongle"));
 
   return { refreshLocalStatus, buildZgifBinary };
 }

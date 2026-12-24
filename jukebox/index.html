@@ -300,50 +300,9 @@
         </div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <h2>
-            <span>03 // LOCAL BUILD &amp; FLASH (<code>jukebox.cmd</code>)</span>
-            <span id="localApiBadge" class="badge warn">CHECKING...</span>
-          </h2>
-          <div class="btn-row">
-            <button id="btnRefreshPorts" type="button">DETECT BOARDS</button>
-            <span id="lblPorts" class="muted" style="font-family:var(--mono);">HOST: -- | DONGLE: --</span>
-          </div>
-          <div class="btn-row">
-            <button id="btnFlashHost" class="primary" type="button" disabled>SAVE &amp; FLASH HOST (USB-C)</button>
-            <button id="btnFlashDongle" class="primary" type="button" disabled>SAVE &amp; FLASH DONGLE (BOOT)</button>
-          </div>
-          <pre id="wirelessLog">Waiting for local jukebox server...</pre>
-        </div>
-
-        <div class="card">
-          <h2>
-            <span>04 // WIRELESS HOTKEYS &amp; POWER</span>
-            <span class="badge">NVS PERSISTENT</span>
-          </h2>
-          <table class="hotkey-table">
-            <thead>
-              <tr><th>Shortcut</th><th>Function</th></tr>
-            </thead>
-            <tbody>
-              <tr><td><code>Scroll Lock + 0</code></td><td>Switch to <strong>2.4GHz ESP-NOW</strong></td></tr>
-              <tr><td><code>Scroll Lock + 1 / 2 / 3</code></td><td>Switch to <strong>BLE Slot 1 / 2 / 3</strong></td></tr>
-              <tr><td><code>Scroll Lock + H</code></td><td>Rotate <strong>Host</strong> LCD +90&deg; (0/90/180/270&deg;)</td></tr>
-              <tr><td><code>Scroll Lock + D</code></td><td>Flip <strong>Dongle</strong> LCD 180&deg; remotely</td></tr>
-              <tr><td><code>Scroll Lock + B</code></td><td>Toggle Dongle <strong>BIOS Boot Keyboard</strong> mode (no CDC)</td></tr>
-              <tr><td><code>Scroll Lock + E</code></td><td>Toggle <strong>Eco Mode</strong> (Host LCD + Moonlander RGB)</td></tr>
-              <tr><td><code>Scroll Lock + Backspace</code></td><td><strong>Clear BLE Bonds</strong> &amp; re-advertise (BLE mode)</td></tr>
-              <tr><td><code>Auto-Eco Idle</code></td><td>Sleeps LCD/RGB after timeout (NVS via Web Serial; wakes on input)</td></tr>
-              <tr><td><code>MENU button</code></td><td>Cycle 2.4GHz &rarr; BLE 1 &rarr; BLE 2 &rarr; BLE 3</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
       <div class="card">
         <h2>
-          <span>05 // WEB SERIAL CONTROL (PAIRING, AES-128, AUTO-ECO &amp; LIVE GIF)</span>
+          <span>03 // WEB SERIAL CONTROL (PAIRING, AES-128, AUTO-ECO &amp; LIVE GIF)</span>
           <div class="btn-row">
             <span id="serialStatusBadge" class="badge warn">SERIAL: OFF</span>
             <button id="btnSerialAutoPair" class="green sm" type="button">AUTO-PAIR &amp; ENCRYPT</button>
@@ -390,6 +349,29 @@
         <div id="serialProgressWrap" class="progress-wrap" style="display:none;"><div id="serialProgressBar" class="progress-bar"></div></div>
         <pre id="serialLog">Web Serial ready (Chrome / Edge).</pre>
       </div>
+
+      <details class="card">
+        <summary>
+          <span>WIRELESS HOTKEYS &amp; POWER REFERENCE</span>
+          <span class="badge">EXPAND</span>
+        </summary>
+        <table class="hotkey-table">
+          <thead>
+            <tr><th>Shortcut</th><th>Function</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Scroll Lock + 0</code></td><td>Switch to <strong>2.4GHz ESP-NOW</strong></td></tr>
+            <tr><td><code>Scroll Lock + 1 / 2 / 3</code></td><td>Switch to <strong>BLE Slot 1 / 2 / 3</strong></td></tr>
+            <tr><td><code>Scroll Lock + H</code></td><td>Rotate <strong>Host</strong> LCD +90&deg; (0/90/180/270&deg;)</td></tr>
+            <tr><td><code>Scroll Lock + D</code></td><td>Flip <strong>Dongle</strong> LCD 180&deg; remotely</td></tr>
+            <tr><td><code>Scroll Lock + B</code></td><td>Toggle Dongle <strong>BIOS Boot Keyboard</strong> mode (no CDC)</td></tr>
+            <tr><td><code>Scroll Lock + E</code></td><td>Toggle <strong>Eco Mode</strong> (Host LCD + Moonlander RGB)</td></tr>
+            <tr><td><code>Scroll Lock + Backspace</code></td><td><strong>Clear BLE Bonds</strong> &amp; re-advertise (BLE mode)</td></tr>
+            <tr><td><code>Auto-Eco Idle</code></td><td>Sleeps LCD/RGB after timeout (NVS via Web Serial; wakes on input)</td></tr>
+            <tr><td><code>MENU button</code></td><td>Cycle 2.4GHz &rarr; BLE 1 &rarr; BLE 2 &rarr; BLE 3</td></tr>
+          </tbody>
+        </table>
+      </details>
     </div>
 
     <!-- ===================== TAB 03: ORYX & QMK BUILD ===================== -->
@@ -404,24 +386,27 @@
           </div>
         </h2>
         <div class="btn-row">
-          <button id="btnTriggerOryxBuild" class="primary" type="button">TRIGGER CUSTOM QMK BUILD</button>
-          <button id="btnFetchAndFlashDfu" class="green" type="button">FETCH CI .BIN &amp; FLASH (DFU)</button>
-          <button id="btnDownloadAndKeymapp" type="button">DOWNLOAD .BIN &amp; OPEN KEYMAPP</button>
-          <button id="btnFlashDfuFile" class="amber" type="button">FLASH LOCAL .BIN (DFU)</button>
-          <input id="dfuFileInput" type="file" accept=".bin" style="display:none;" />
-          <button id="btnRefreshOryxRuns" type="button">REFRESH STATUS</button>
-          <a id="lnkOryxActions" href="https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">ACTIONS / DOWNLOAD .BIN</button></a>
-          <a href="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button">OPEN ORYX TAB</button></a>
+          <button id="btnTriggerOryxBuild" class="primary" type="button">1. BUILD FIRMWARE</button>
+          <button id="btnFetchAndFlashDfu" class="green" type="button">2. FLASH KEYBOARD (DFU)</button>
+          <button id="btnRefreshOryxRuns" class="sm" type="button">REFRESH</button>
           <label style="margin-left:auto; display:flex; align-items:center; gap:6px; font-size:0.74rem; font-family:var(--mono); color:var(--muted);">
             ZOOM <span id="lblOryxZoom" style="color:var(--accent-2); font-weight:700;">75%</span>
             <input id="rngOryxZoom" type="range" min="55" max="100" step="5" value="75" style="width:92px;" />
           </label>
         </div>
         <details style="margin-top:4px;">
-          <summary style="font-size:0.74rem; font-family:var(--mono); color:var(--muted); cursor:pointer;">OPTIONAL: GITHUB PAT FOR DIRECT CI .BIN FETCH ON PAGES (STORED IN LOCALSTORAGE)</summary>
-          <div class="btn-row" style="margin-top:6px;">
-            <input id="txtGhToken" type="text" placeholder="github_pat_... (actions:read)" style="width:320px;" autocomplete="off" />
+          <summary style="font-size:0.74rem; font-family:var(--mono); color:var(--muted); cursor:pointer;">ADVANCED / MANUAL OPTIONS</summary>
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="btnFlashDfuFile" class="amber sm" type="button">FLASH LOCAL .BIN</button>
+            <input id="dfuFileInput" type="file" accept=".bin" style="display:none;" />
+            <button id="btnDownloadAndKeymapp" class="sm" type="button">DOWNLOAD &amp; OPEN KEYMAPP</button>
+            <a id="lnkOryxActions" href="https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml" target="_blank" rel="noopener" style="text-decoration:none;"><button class="sm" type="button">GITHUB ACTIONS</button></a>
+            <a href="https://configure.zsa.io/moonlander/layouts/WAZaM/latest" target="_blank" rel="noopener" style="text-decoration:none;"><button class="sm" type="button">OPEN ORYX TAB</button></a>
           </div>
+          <label class="ctrl" style="margin-top:8px; max-width:420px;">
+            <span>Optional GitHub PAT (actions:read) for direct CI .bin fetch on Pages</span>
+            <input id="txtGhToken" type="text" placeholder="github_pat_... (stored in localStorage)" autocomplete="off" />
+          </label>
         </details>
         <div id="dfuProgressWrap" class="progress-wrap" style="display:none;"><div id="dfuProgressBar" class="progress-bar"></div></div>
         <div id="oryxBuildStatus" class="muted" style="font-family:var(--mono);">Edit in Oryx below, save/compile, then trigger your custom QMK merge build (or flash any .bin directly via WebUSB DFU preserving Jukebox slots).</div>

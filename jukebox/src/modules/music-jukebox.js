@@ -834,6 +834,8 @@
   let pingTimeoutTimer = null;
   let pendingSlotRead = null;
   let pendingSlotSaveAck = null;
+  let pendingSlotInfo = null;
+  let slotRefreshGen = 0;
   let slotsBusy = false;
 
   let audioCtx = null;
@@ -1130,10 +1132,50 @@
     }
   }
 
+  async function querySlotInfo(slotIdx, timeoutMs = 600) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!hidDevice || !hidDevice.opened) return false;
+      try {
+        const replyPromise = new Promise((resolve, reject) => {
+          if (pendingSlotInfo) {
+            const old = pendingSlotInfo;
+            pendingSlotInfo = null;
+            clearTimeout(old.timer);
+            old.reject(new Error("Superseded slot info"));
+          }
+          const timer = setTimeout(() => {
+            if (pendingSlotInfo && pendingSlotInfo.slotIdx === slotIdx) {
+              pendingSlotInfo = null;
+            }
+            reject(new Error(`Timeout reading slot ${slotIdx + 1} info`));
+          }, timeoutMs);
+          pendingSlotInfo = { slotIdx, resolve, reject, timer };
+        });
+        replyPromise.catch(() => {});
+        const sent = await sendHidPacket(CMD_SLOT_INFO, [slotIdx]);
+        if (!sent) {
+          if (pendingSlotInfo && pendingSlotInfo.slotIdx === slotIdx) {
+            const old = pendingSlotInfo;
+            pendingSlotInfo = null;
+            clearTimeout(old.timer);
+          }
+          return false;
+        }
+        await replyPromise;
+        return true;
+      } catch (_) {
+        if (attempt === 2 || !hidDevice || !hidDevice.opened) return false;
+      }
+    }
+    return false;
+  }
+
   async function refreshAllSlotsInfo() {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2) return;
+    const gen = ++slotRefreshGen;
     for (let i = 0; i < activeSlotCount; i++) {
-      await sendHidPacket(CMD_SLOT_INFO, [i]);
+      if (gen !== slotRefreshGen || !hidDevice || !hidDevice.opened) return;
+      await querySlotInfo(i).catch(() => {});
     }
   }
 
@@ -1143,6 +1185,13 @@
   }
 
   function clearPendingHidOps(reason = "Keyboard disconnected") {
+    slotRefreshGen++;
+    if (pendingSlotInfo) {
+      const req = pendingSlotInfo;
+      pendingSlotInfo = null;
+      clearTimeout(req.timer);
+      req.reject(new Error(reason));
+    }
     if (pendingSlotRead) {
       const req = pendingSlotRead;
       pendingSlotRead = null;
@@ -1233,6 +1282,12 @@
           }
           slotsState[sIdx] = { index: sIdx, valid, noteCount, bpm, loop, title };
           renderSlotsGrid();
+          if (pendingSlotInfo && pendingSlotInfo.slotIdx === sIdx) {
+            const req = pendingSlotInfo;
+            pendingSlotInfo = null;
+            clearTimeout(req.timer);
+            req.resolve();
+          }
         }
       } else if (data[2] === 0x87 && data.length >= 8) {
         const ok = data[3] === 0;
@@ -1477,6 +1532,7 @@
       }
       const ok = await sendHidPacket(CMD_BUF_APPEND, payload);
       if (!ok) return false;
+      await new Promise((r) => setTimeout(r, 8));
     }
     return true;
   }

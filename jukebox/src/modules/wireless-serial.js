@@ -178,9 +178,11 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     btnDisconnect.disabled = !connected;
     [
       btnInfo, btnSetPeer, btnSetAutoEco, btnSetKey, btnDisableEnc,
-      btnClearBonds, btnUploadHostGif, btnUploadDongleGif, btnClearGif,
-      btnBootloader, btnToggleBios, btnReboot,
+      btnUploadHostGif, btnUploadDongleGif, btnClearGif, btnReboot,
     ].forEach((b) => { if (b) b.disabled = !connected; });
+    if (btnClearBonds) btnClearBonds.disabled = !(connected && role === "host");
+    if (btnToggleBios) btnToggleBios.disabled = !(connected && role === "dongle");
+    if (btnBootloader) btnBootloader.disabled = !(connected && role === "dongle");
   }
 
   async function disconnect() {
@@ -250,6 +252,74 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     }
   });
 
+  async function probePortRole(port) {
+    const s = new SerialSession(port);
+    try {
+      await s.open(115200);
+      const info = JSON.parse(await s.sendCmd("INFO", 1500));
+      if (info && (info.role === "host" || info.role === "dongle")) {
+        return { port, info };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      await s.close();
+    }
+  }
+
+  async function discoverGrantedBoards(seed = { host: null, dongle: null }) {
+    const found = { host: seed.host || null, dongle: seed.dongle || null };
+    const checked = new Set();
+    for (const key of ["host", "dongle"]) {
+      if (found[key]) {
+        checked.add(found[key]);
+        const res = await probePortRole(found[key]);
+        if (!res || res.info.role !== key) found[key] = null;
+      }
+    }
+    if (found.host && found.dongle) return found;
+    if (!navigator.serial.getPorts) return found;
+    const ports = await navigator.serial.getPorts();
+    for (const port of ports) {
+      if (checked.has(port)) continue;
+      checked.add(port);
+      const res = await probePortRole(port);
+      if (res && !found[res.info.role]) {
+        found[res.info.role] = res.port;
+      }
+      if (found.host && found.dongle) break;
+    }
+    return found;
+  }
+
+  async function resolveBothBoards(state, btn, defaultLabel, step2Prefix) {
+    let boards = await discoverGrantedBoards(state);
+    if (!boards.host || !boards.dongle) {
+      const pickedPort = await navigator.serial.requestPort();
+      const probed = await probePortRole(pickedPort);
+      if (!probed) {
+        throw new Error("Selected port did not answer INFO with role 'host' or 'dongle'.");
+      }
+      boards[probed.info.role] = probed.port;
+      if (!boards.host || !boards.dongle) {
+        state.host = boards.host;
+        state.dongle = boards.dongle;
+        const missing = boards.host ? "DONGLE" : "HOST";
+        if (btn) btn.textContent = `${step2Prefix} ${missing} (2/2)`;
+        log(`Found ${probed.info.role.toUpperCase()} (${probed.info.mac}). Click the button once more to select the ${missing} board — Chrome allows one port picker per click.`);
+        return null;
+      }
+    }
+    state.host = null;
+    state.dongle = null;
+    if (btn) btn.textContent = defaultLabel;
+    return boards;
+  }
+
+  const pendingPair = { host: null, dongle: null };
+  const pendingDualGif = { host: null, dongle: null };
+
   if (btnAutoPair) {
     btnAutoPair.addEventListener("click", async () => {
       if (!("serial" in navigator)) {
@@ -257,25 +327,17 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         return;
       }
       if (session) await disconnect();
-      let sA = null, sB = null;
+      let hostS = null, dglS = null;
       try {
-        log("Step 1/2: Select your HOST board (CH340K / COM5)...");
-        sA = new SerialSession(await navigator.serial.requestPort());
-        await sA.open(115200);
-        const infoA = JSON.parse(await sA.sendCmd("INFO"));
+        const boards = await resolveBothBoards(pendingPair, btnAutoPair, "AUTO-PAIR & ENCRYPT", "PICK");
+        if (!boards) return;
 
-        log("Step 2/2: Select your DONGLE board (Moonlander CDC / COM9)...");
-        sB = new SerialSession(await navigator.serial.requestPort());
-        await sB.open(115200);
-        const infoB = JSON.parse(await sB.sendCmd("INFO"));
-
-        const hostS = infoA.role === "host" ? sA : (infoB.role === "host" ? sB : null);
-        const dglS = infoA.role === "dongle" ? sA : (infoB.role === "dongle" ? sB : null);
-        const hostInfo = infoA.role === "host" ? infoA : infoB;
-        const dglInfo = infoA.role === "dongle" ? infoA : infoB;
-        if (!hostS || !dglS) {
-          throw new Error(`Expected one host and one dongle, got '${infoA.role}' and '${infoB.role}'.`);
-        }
+        hostS = new SerialSession(boards.host);
+        dglS = new SerialSession(boards.dongle);
+        await hostS.open(115200);
+        await dglS.open(115200);
+        const hostInfo = JSON.parse(await hostS.sendCmd("INFO"));
+        const dglInfo = JSON.parse(await dglS.sendCmd("INFO"));
 
         const keyHex = (txtAesKey?.value || "").trim().toUpperCase() || generateAesKeyHex();
         if (txtAesKey) txtAesKey.value = keyHex;
@@ -286,10 +348,13 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         await dglS.sendCmd(`SET_KEY ${keyHex}`);
         log(`AUTO-PAIR OK! Host (${hostInfo.mac}) <-> Dongle (${dglInfo.mac}) encrypted with AES-128.`);
       } catch (err) {
+        pendingPair.host = null;
+        pendingPair.dongle = null;
+        btnAutoPair.textContent = "AUTO-PAIR & ENCRYPT";
         log("AUTO-PAIR ERROR: " + err.message);
       } finally {
-        if (sA) await sA.close();
-        if (sB) await sB.close();
+        if (hostS) await hostS.close();
+        if (dglS) await dglS.close();
       }
     });
   }
@@ -307,23 +372,15 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         return;
       }
       if (session) await disconnect();
-      let sA = null, sB = null;
+      let hostS = null, dglS = null;
       try {
-        log("Dual GIF 1/2: Select your HOST board...");
-        sA = new SerialSession(await navigator.serial.requestPort());
-        await sA.open(115200);
-        const infoA = JSON.parse(await sA.sendCmd("INFO"));
+        const boards = await resolveBothBoards(pendingDualGif, btnUploadBothGifs, "UPLOAD GIF TO BOTH", "GIF PICK");
+        if (!boards) return;
 
-        log("Dual GIF 2/2: Select your DONGLE board...");
-        sB = new SerialSession(await navigator.serial.requestPort());
-        await sB.open(115200);
-        const infoB = JSON.parse(await sB.sendCmd("INFO"));
-
-        const hostS = infoA.role === "host" ? sA : (infoB.role === "host" ? sB : null);
-        const dglS = infoA.role === "dongle" ? sA : (infoB.role === "dongle" ? sB : null);
-        if (!hostS || !dglS) {
-          throw new Error(`Expected one host and one dongle, got '${infoA.role}' and '${infoB.role}'.`);
-        }
+        hostS = new SerialSession(boards.host);
+        dglS = new SerialSession(boards.dongle);
+        await hostS.open(115200);
+        await dglS.open(115200);
 
         log(`Uploading Host ZGIF (${Math.round(hostBin.length / 1024)} KB)...`);
         await hostS.uploadGif(hostBin, (p) => setProgress(Math.round(p * 0.5)));
@@ -332,11 +389,14 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         setProgress(100);
         log("DUAL GIF UPLOAD COMPLETE! Both LCDs reloaded live.");
       } catch (err) {
+        pendingDualGif.host = null;
+        pendingDualGif.dongle = null;
+        btnUploadBothGifs.textContent = "UPLOAD GIF TO BOTH";
         setProgress(0);
         log("DUAL GIF ERROR: " + err.message);
       } finally {
-        if (sA) await sA.close();
-        if (sB) await sB.close();
+        if (hostS) await hostS.close();
+        if (dglS) await dglS.close();
       }
     });
   }

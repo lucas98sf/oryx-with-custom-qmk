@@ -49,7 +49,6 @@ function switchTab(activeKey) {
     t.el.style.display = on ? "grid" : "none";
     t.btn.classList.toggle("active", on);
   }
-  if (activeKey === "wireless") wireless.refreshLocalStatus();
   if (activeKey === "oryx") oryx.onActivate();
 }
 
