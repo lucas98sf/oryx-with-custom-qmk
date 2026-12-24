@@ -548,10 +548,27 @@ export const MoonlanderHidLive = Layer.effect(
           try: async () => {
             if (typeof navigator === "undefined" || !navigator.hid) return;
             const devs = await navigator.hid.getDevices();
-            const match = devs.find((d) =>
+            const matches = devs.filter((d) =>
               d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID)
             );
-            if (match) await attachDevice(match);
+            if (!matches.length) return;
+            for (const candidate of matches) {
+              await attachDevice(candidate);
+              const deadline = Date.now() + 750;
+              while (Date.now() < deadline && state.protocolVer === 0 && hidDevice === candidate) {
+                await new Promise((r) => setTimeout(r, 50));
+              }
+              if (state.protocolVer > 0 && hidDevice === candidate) {
+                return;
+              }
+              if (candidate.opened) {
+                try {
+                  await candidate.close();
+                } catch {}
+              }
+              setDisconnected();
+            }
+            await attachDevice(matches[0]);
           },
           catch: () => undefined,
         }).pipe(Effect.ignore),
@@ -806,28 +823,79 @@ export const MoonlanderHidLive = Layer.effect(
       rebootToBootloader: () =>
         Effect.tryPromise({
           try: async () => {
-            if (!hidDevice || !hidDevice.opened || state.protocolVer < 6) return false;
-            const ackPromise = new Promise<void>((resolve) => {
-              if (pendingBootloaderAck) {
-                clearTimeout(pendingBootloaderAck.timer);
-                pendingBootloaderAck.resolve();
+            const sendBootloaderToCurrent = async () => {
+              const ackPromise = new Promise<void>((resolve) => {
+                if (pendingBootloaderAck) {
+                  clearTimeout(pendingBootloaderAck.timer);
+                  pendingBootloaderAck.resolve();
+                }
+                const timer = setTimeout(() => {
+                  pendingBootloaderAck = null;
+                  resolve();
+                }, 600);
+                pendingBootloaderAck = { resolve, timer };
+              });
+              const sent = await sendRawPacket(CMD_BOOTLOADER, [0xb0, 0x07]);
+              if (!sent) {
+                if (pendingBootloaderAck) {
+                  clearTimeout(pendingBootloaderAck.timer);
+                  pendingBootloaderAck = null;
+                }
+                return false;
               }
-              const timer = setTimeout(() => {
-                pendingBootloaderAck = null;
-                resolve();
-              }, 600);
-              pendingBootloaderAck = { resolve, timer };
-            });
-            const sent = await sendRawPacket(CMD_BOOTLOADER, [0xb0, 0x07]);
-            if (!sent) {
-              if (pendingBootloaderAck) {
-                clearTimeout(pendingBootloaderAck.timer);
-                pendingBootloaderAck = null;
-              }
-              return false;
+              await ackPromise;
+              return true;
+            };
+
+            if (hidDevice && hidDevice.opened && state.protocolVer >= 6) {
+              return await sendBootloaderToCurrent();
             }
-            await ackPromise;
-            return true;
+
+            if (typeof navigator === "undefined" || !navigator.hid) return false;
+            const devs = await navigator.hid.getDevices();
+            const candidates = devs.filter(
+              (d) =>
+                d !== hidDevice &&
+                d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID)
+            );
+            for (const cand of candidates) {
+              try {
+                if (!cand.opened) await cand.open();
+                const protoVer = await new Promise<number>((resolve) => {
+                  const timer = setTimeout(() => resolve(0), 500);
+                  cand.oninputreport = (ev: HIDInputReportEvent) => {
+                    const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+                    if (data.length >= 4 && data[0] === MAGIC_0 && data[1] === MAGIC_1 && data[2] === 0x81) {
+                      clearTimeout(timer);
+                      resolve(data[3]);
+                    }
+                  };
+                  void cand.sendReport(0, makePacket(CMD_PING).slice()).catch(() => {
+                    clearTimeout(timer);
+                    resolve(0);
+                  });
+                });
+                if (protoVer >= 6) {
+                  await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, 600);
+                    cand.oninputreport = (ev: HIDInputReportEvent) => {
+                      const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+                      if (data.length >= 4 && data[0] === MAGIC_0 && data[1] === MAGIC_1 && data[2] === 0x8d) {
+                        clearTimeout(timer);
+                        resolve();
+                      }
+                    };
+                    void cand.sendReport(0, makePacket(CMD_BOOTLOADER, [0xb0, 0x07]).slice()).catch(() => {
+                      clearTimeout(timer);
+                      resolve();
+                    });
+                  });
+                  return true;
+                }
+                await cand.close().catch(() => {});
+              } catch {}
+            }
+            return false;
           },
           catch: () => false,
         }).pipe(Effect.orElseSucceed(() => false)),

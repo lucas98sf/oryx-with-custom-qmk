@@ -107,7 +107,7 @@ function acquireDfuWithAutoReboot(
     if (fw.connected && fw.protocolVer >= 6) {
       onStatus("REBOOTING MOONLANDER INTO STM32 DFU BOOTLOADER (NO PAPERCLIP)...");
       yield* hid.rebootToBootloader();
-      const rebooted = yield* dfu.waitForAuthorized(2400);
+      const rebooted = yield* dfu.waitForAuthorized(4500);
       if (rebooted) return { device: rebooted, flashKb };
       const picked = yield* dfu.requestDevice(onStatus).pipe(
         Effect.mapError((err) => {
@@ -123,9 +123,13 @@ function acquireDfuWithAutoReboot(
     }
     if (fw.connected && fw.protocolVer < 6) {
       onStatus(`Keyboard is on Jukebox v${fw.protocolVer} (auto-DFU requires v6) — poke Reset pinhole once, then select STM32 BOOTLOADER.`);
+    } else {
+      onStatus("Requesting STM32 DFU bootloader — plug Moonlander directly via USB-C (not wireless) & connect WebHID (v6) for auto-reboot, or poke Reset.");
     }
     const picked = yield* dfu.requestDevice((line) => {
-      if (!(fw.connected && fw.protocolVer < 6)) onStatus(line);
+      if (fw.connected && fw.protocolVer < 6) return;
+      if (!fw.connected) return;
+      onStatus(line);
     }).pipe(Effect.mapError((err) => new GitHubApiError({ message: err.message })));
     return { device: picked, flashKb };
   });
