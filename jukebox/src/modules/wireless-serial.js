@@ -42,9 +42,33 @@ class SerialSession {
 
   async open(baudRate = 115200) {
     await this.port.open({ baudRate });
+    const vid = this.port.getInfo?.().usbVendorId;
+    if (this.port.setSignals) {
+      if (vid === 0x1a86) {
+        await this.port.setSignals({ dataTerminalReady: false, requestToSend: false }).catch(() => {});
+      } else {
+        await this.port.setSignals({ dataTerminalReady: true, requestToSend: false }).catch(() => {});
+      }
+    }
     this.reader = this.port.readable.getReader();
     this.writer = this.port.writable.getWriter();
     this._startReadLoop();
+  }
+
+  async queryInfo(retries = 6) {
+    let lastErr = new Error("No INFO reply");
+    for (let i = 0; i < retries; i++) {
+      try {
+        const raw = await this.sendCmd("INFO", 900);
+        return JSON.parse(raw);
+      } catch (err) {
+        lastErr = err;
+        if (i < retries - 1) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   _startReadLoop() {
@@ -185,6 +209,36 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     if (btnBootloader) btnBootloader.disabled = !(connected && role === "dongle");
   }
 
+  function classifyPortByVid(port) {
+    const vid = port?.getInfo?.().usbVendorId;
+    if (vid === 0x1a86) return "host";
+    if (vid === 0x3297 || vid === 0x303a) return "dongle";
+    return null;
+  }
+
+  async function refreshAuthorizedSummary() {
+    if (session || !infoReadout || !("serial" in navigator) || !navigator.serial.getPorts) return;
+    try {
+      const ports = await navigator.serial.getPorts();
+      let hasHost = false;
+      let hasDongle = false;
+      for (const p of ports) {
+        const kind = classifyPortByVid(p);
+        if (kind === "host") hasHost = true;
+        if (kind === "dongle") hasDongle = true;
+      }
+      if (hasHost && hasDongle) {
+        infoReadout.textContent = "Authorized: HOST (CH340K) + DONGLE (Moonlander CDC) — ready for 1-click Auto-Pair / Dual GIF.";
+      } else if (hasHost) {
+        infoReadout.textContent = "Authorized: HOST (CH340K). Click AUTO-PAIR or CONNECT SERIAL to authorize DONGLE (Moonlander CDC).";
+      } else if (hasDongle) {
+        infoReadout.textContent = "Authorized: DONGLE (Moonlander CDC). Click AUTO-PAIR or CONNECT SERIAL to authorize HOST (CH340K).";
+      } else {
+        infoReadout.textContent = "No serial boards authorized yet — click CONNECT SERIAL or AUTO-PAIR & ENCRYPT (Chrome / Edge).";
+      }
+    } catch {}
+  }
+
   async function disconnect() {
     if (session) {
       await session.close();
@@ -193,12 +247,13 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     currentInfo = null;
     setConnectedUi(false);
     log("Disconnected.");
+    refreshAuthorizedSummary();
   }
 
   async function fetchInfo() {
     if (!session) throw new Error("Not connected");
-    const raw = await session.sendCmd("INFO");
-    const info = JSON.parse(raw);
+    const info = await session.queryInfo();
+    const raw = JSON.stringify(info);
     currentInfo = info;
     setConnectedUi(true);
     if (txtPeerMac && info.peer) txtPeerMac.value = info.peer;
@@ -256,7 +311,7 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     const s = new SerialSession(port);
     try {
       await s.open(115200);
-      const info = JSON.parse(await s.sendCmd("INFO", 1500));
+      const info = await s.queryInfo();
       if (info && (info.role === "host" || info.role === "dongle")) {
         return { port, info };
       }
@@ -268,35 +323,23 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     }
   }
 
-  async function discoverGrantedBoards(seed = { host: null, dongle: null }) {
-    const found = { host: seed.host || null, dongle: seed.dongle || null };
-    const checked = new Set();
-    for (const key of ["host", "dongle"]) {
-      if (found[key]) {
-        checked.add(found[key]);
-        const res = await probePortRole(found[key]);
-        if (!res || res.info.role !== key) found[key] = null;
-      }
-    }
-    if (found.host && found.dongle) return found;
-    if (!navigator.serial.getPorts) return found;
-    const ports = await navigator.serial.getPorts();
-    for (const port of ports) {
-      if (checked.has(port)) continue;
-      checked.add(port);
-      const res = await probePortRole(port);
-      if (res && !found[res.info.role]) {
-        found[res.info.role] = res.port;
-      }
-      if (found.host && found.dongle) break;
-    }
-    return found;
-  }
-
   async function resolveBothBoards(state, btn, defaultLabel, step2Prefix) {
-    let boards = await discoverGrantedBoards(state);
+    const boards = { host: state.host || null, dongle: state.dongle || null };
+    if (navigator.serial.getPorts) {
+      const granted = await navigator.serial.getPorts();
+      for (const p of granted) {
+        const kind = classifyPortByVid(p);
+        if (kind && !boards[kind]) boards[kind] = p;
+      }
+    }
+
     if (!boards.host || !boards.dongle) {
+      // Call requestPort() immediately while Chrome's user gesture is still fresh (zero prior I/O)
       const pickedPort = await navigator.serial.requestPort();
+      const guessed = classifyPortByVid(pickedPort);
+      log(guessed === "host"
+        ? "Reading Host board (waiting for CH340K boot reset)..."
+        : "Reading board INFO...");
       const probed = await probePortRole(pickedPort);
       if (!probed) {
         throw new Error("Selected port did not answer INFO with role 'host' or 'dongle'.");
@@ -311,6 +354,7 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         return null;
       }
     }
+
     state.host = null;
     state.dongle = null;
     if (btn) btn.textContent = defaultLabel;
@@ -332,12 +376,15 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         const boards = await resolveBothBoards(pendingPair, btnAutoPair, "AUTO-PAIR & ENCRYPT", "PICK");
         if (!boards) return;
 
+        log("Opening Host & Dongle serial sessions...");
         hostS = new SerialSession(boards.host);
         dglS = new SerialSession(boards.dongle);
         await hostS.open(115200);
         await dglS.open(115200);
-        const hostInfo = JSON.parse(await hostS.sendCmd("INFO"));
-        const dglInfo = JSON.parse(await dglS.sendCmd("INFO"));
+        const [hostInfo, dglInfo] = await Promise.all([hostS.queryInfo(), dglS.queryInfo()]);
+        if (hostInfo.role !== "host" || dglInfo.role !== "dongle") {
+          throw new Error(`Expected host & dongle roles, got '${hostInfo.role}' and '${dglInfo.role}'.`);
+        }
 
         const keyHex = (txtAesKey?.value || "").trim().toUpperCase() || generateAesKeyHex();
         if (txtAesKey) txtAesKey.value = keyHex;
@@ -355,6 +402,7 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
       } finally {
         if (hostS) await hostS.close();
         if (dglS) await dglS.close();
+        refreshAuthorizedSummary();
       }
     });
   }
@@ -377,10 +425,12 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
         const boards = await resolveBothBoards(pendingDualGif, btnUploadBothGifs, "UPLOAD GIF TO BOTH", "GIF PICK");
         if (!boards) return;
 
+        log("Opening Host & Dongle serial sessions...");
         hostS = new SerialSession(boards.host);
         dglS = new SerialSession(boards.dongle);
         await hostS.open(115200);
         await dglS.open(115200);
+        await Promise.all([hostS.queryInfo(), dglS.queryInfo()]);
 
         log(`Uploading Host ZGIF (${Math.round(hostBin.length / 1024)} KB)...`);
         await hostS.uploadGif(hostBin, (p) => setProgress(Math.round(p * 0.5)));
@@ -397,6 +447,7 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
       } finally {
         if (hostS) await hostS.close();
         if (dglS) await dglS.close();
+        refreshAuthorizedSummary();
       }
     });
   }
@@ -488,6 +539,12 @@ export function initWirelessSerial({ getZgifBinary, onLog = () => {} } = {}) {
     await disconnect();
   });
 
+  if ("serial" in navigator) {
+    navigator.serial.addEventListener?.("connect", refreshAuthorizedSummary);
+    navigator.serial.addEventListener?.("disconnect", refreshAuthorizedSummary);
+  }
+
   setConnectedUi(false);
+  refreshAuthorizedSummary();
   return { disconnect };
 }
