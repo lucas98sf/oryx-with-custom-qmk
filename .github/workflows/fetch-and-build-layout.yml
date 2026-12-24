@@ -79,8 +79,13 @@ jobs:
           git checkout oryx -- "${{ github.event.inputs.layout_id }}/keymap.c" "${{ github.event.inputs.layout_id }}/config.h" "${{ github.event.inputs.layout_id }}/rules.mk"
           python3 scripts/apply_custom_qmk.py "${{ github.event.inputs.layout_id }}"
           git add "${{ github.event.inputs.layout_id }}"
-          git commit -m "merge: sync Oryx layout and re-apply custom QMK hooks" || echo "Already up to date"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "merge: sync Oryx layout and re-apply custom QMK hooks"
+            git pull --rebase origin main
+            git push
+          else
+            echo "Already up to date"
+          fi
 
       - name: Verify custom QMK hooks survived merge
         run: |
@@ -119,12 +124,18 @@ jobs:
         run: |
           git submodule update --init --remote --depth=1 --no-single-branch
           cd qmk_firmware
-          git checkout -B firmware${{ steps.download-layout-source.outputs.firmware_version }} origin/firmware${{ steps.download-layout-source.outputs.firmware_version }}
+          git fetch --depth=1 origin firmware${{ steps.download-layout-source.outputs.firmware_version }}
+          git checkout -B firmware${{ steps.download-layout-source.outputs.firmware_version }} FETCH_HEAD
           git submodule update --init --recursive
           cd ..
           git add qmk_firmware
-          git commit -m "✨(qmk): Update firmware" || echo "No QMK change"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "✨(qmk): Update firmware"
+            git pull --rebase origin main
+            git push
+          else
+            echo "No QMK change"
+          fi
 
       - name: Build qmk docker image
         run: docker build -t qmk .
