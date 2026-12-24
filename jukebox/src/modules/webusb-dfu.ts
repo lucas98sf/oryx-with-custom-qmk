@@ -3,8 +3,7 @@ const STM32_DFU_VID = 0x0483;
 const STM32_DFU_PID = 0xdf11;
 const FLASH_BASE = 0x08000000;
 const PAGE_SIZE = 2048;
-const SONG_SLOTS_START = 0x0803d800; // Top 10KB (0x0803D800 - 0x0803FFFF) preserved
-const MAX_APP_BYTES = SONG_SLOTS_START - FLASH_BASE; // 251,904 bytes
+const SONG_SLOTS_BYTES = 10 * 1024; // Top 10KB preserved (128KB: 0x0801D800..0x0801FFFF, 256KB: 0x0803D800..0x0803FFFF)
 const TRANSFER_SIZE = 2048;
 
 const DFU_DNLOAD = 1;
@@ -103,12 +102,27 @@ async function clearErrorIfNeeded(dev: USBDevice, iface: number): Promise<DfuSta
   return st;
 }
 
+export async function findAuthorizedDfuDevice(): Promise<USBDevice | null> {
+  if (!isWebUsbSupported() || !navigator.usb) return null;
+  const existing = await navigator.usb.getDevices();
+  return existing.find((d) => d.vendorId === STM32_DFU_VID && d.productId === STM32_DFU_PID) ?? null;
+}
+
+export async function waitForAuthorizedDfuDevice(timeoutMs = 2400): Promise<USBDevice | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const dev = await findAuthorizedDfuDevice();
+    if (dev) return dev;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return null;
+}
+
 export async function requestDfuDevice(log: (line: string) => void = () => {}): Promise<USBDevice> {
   if (!isWebUsbSupported() || !navigator.usb) {
     throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
   }
-  const existing = await navigator.usb.getDevices();
-  const match = existing.find((d) => d.vendorId === STM32_DFU_VID && d.productId === STM32_DFU_PID);
+  const match = await findAuthorizedDfuDevice();
   if (match) {
     log("Using previously authorized STM32 DFU bootloader (VID 0x0483 / PID 0xDF11).");
     return match;
@@ -152,18 +166,41 @@ function dfuseCmd(opcode: number, addr: number): Uint8Array {
   return buf;
 }
 
-function findDfuInterface(dev: USBDevice): { iface: number; alt: number } {
+function detectFlashBytes(alt: USBAlternateInterface | undefined, fallbackFlashKb?: number): number {
+  const name = alt?.interfaceName || "";
+  const m = name.match(/(\d+)\s*\*\s*(\d+)\s*K/i);
+  if (m) {
+    const pages = parseInt(m[1], 10);
+    const pageKb = parseInt(m[2], 10);
+    const totalKb = pages * pageKb;
+    if (totalKb === 64 || totalKb === 128 || totalKb === 256 || totalKb === 512) {
+      return totalKb * 1024;
+    }
+  }
+  if (
+    fallbackFlashKb === 64 ||
+    fallbackFlashKb === 128 ||
+    fallbackFlashKb === 256 ||
+    fallbackFlashKb === 512
+  ) {
+    return fallbackFlashKb * 1024;
+  }
+  return 128 * 1024;
+}
+
+function findDfuInterface(dev: USBDevice): { iface: number; alt: number; altObj?: USBAlternateInterface } {
   const cfg = dev.configuration;
   if (!cfg) return { iface: 0, alt: 0 };
-  for (const alt of cfg.interfaces[0]?.alternates || []) {
-    if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
-      return { iface: 0, alt: alt.alternateSetting };
-    }
+  for (const intf of cfg.interfaces) {
+    const exact = intf.alternates.find(
+      (a) => a.interfaceClass === 0xfe && a.interfaceSubclass === 0x01 && a.alternateSetting === 0
+    );
+    if (exact) return { iface: intf.interfaceNumber, alt: exact.alternateSetting, altObj: exact };
   }
   for (const intf of cfg.interfaces) {
     for (const alt of intf.alternates) {
       if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
-        return { iface: intf.interfaceNumber, alt: alt.alternateSetting };
+        return { iface: intf.interfaceNumber, alt: alt.alternateSetting, altObj: alt };
       }
     }
   }
@@ -172,13 +209,14 @@ function findDfuInterface(dev: USBDevice): { iface: number; alt: number } {
 
 export interface FlashCallbacks {
   device?: USBDevice;
+  flashKb?: number;
   onProgress?: (pct: number, step: string) => void;
   onLog?: (line: string) => void;
 }
 
 export async function flashBinViaWebUsb(
   arrayBuffer: ArrayBuffer,
-  { device, onProgress = () => {}, onLog = () => {} }: FlashCallbacks = {}
+  { device, flashKb, onProgress = () => {}, onLog = () => {} }: FlashCallbacks = {}
 ): Promise<void> {
   if (!isWebUsbSupported() || !navigator.usb) {
     throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
@@ -186,25 +224,34 @@ export async function flashBinViaWebUsb(
   const raw = new Uint8Array(arrayBuffer);
   const fw = stripDfuSuffix(raw, onLog);
   if (fw.length === 0) throw new Error("Firmware file is empty.");
-  if (fw.length > MAX_APP_BYTES) {
-    throw new Error(
-      `Firmware too large (${fw.length} B > ${MAX_APP_BYTES} B limit) — would overwrite Jukebox song slots at 0x0803D800!`
-    );
-  }
 
   const dev = device ?? (await requestDfuDevice(onLog));
 
   if (!dev.opened) await dev.open();
   try {
     if (!dev.configuration) await dev.selectConfiguration(1);
-    const { iface, alt } = findDfuInterface(dev);
+    const { iface, alt, altObj } = findDfuInterface(dev);
     await dev.claimInterface(iface);
     await dev.selectAlternateInterface(iface, alt);
     await clearErrorIfNeeded(dev, iface);
 
+    const flashBytes = detectFlashBytes(altObj, flashKb);
+    const songSlotsStart = FLASH_BASE + flashBytes - SONG_SLOTS_BYTES;
+    const songSlotsEnd = FLASH_BASE + flashBytes - 1;
+    const maxAppBytes = songSlotsStart - FLASH_BASE;
+    if (fw.length > maxAppBytes) {
+      throw new Error(
+        `Firmware too large (${fw.length} B > ${maxAppBytes} B limit for ${flashBytes / 1024}KB flash) — would overwrite Jukebox song slots at 0x${songSlotsStart.toString(16).toUpperCase()}!`
+      );
+    }
+
     const numPages = Math.ceil(fw.length / PAGE_SIZE);
-    onLog(`Erasing ${numPages} × 2KB pages (0x08000000..0x${(FLASH_BASE + numPages * PAGE_SIZE).toString(16).toUpperCase()})...`);
-    onLog("Preserving Jukebox song slots at 0x0803D800..0x0803FFFF (top 10KB untouched).");
+    onLog(
+      `Erasing ${numPages} × 2KB pages (0x08000000..0x${(FLASH_BASE + numPages * PAGE_SIZE - 1).toString(16).toUpperCase()})...`
+    );
+    onLog(
+      `Preserving Jukebox song slots on ${flashBytes / 1024}KB flash at 0x${songSlotsStart.toString(16).toUpperCase()}..0x${songSlotsEnd.toString(16).toUpperCase()} (top 10KB untouched).`
+    );
     for (let p = 0; p < numPages; p++) {
       const addr = FLASH_BASE + p * PAGE_SIZE;
       await dnload(dev, iface, 0, dfuseCmd(0x41, addr));

@@ -1,4 +1,15 @@
-import { flashBinViaWebUsb, isWebUsbSupported, requestDfuDevice } from "./webusb-dfu";
+import {
+  findAuthorizedDfuDevice,
+  flashBinViaWebUsb,
+  isWebUsbSupported,
+  requestDfuDevice,
+  waitForAuthorizedDfuDevice,
+} from "./webusb-dfu";
+
+export interface OryxPanelDeps {
+  getFirmwareInfo(): { connected: boolean; protocolVer: number; flashKb: number };
+  rebootToBootloader(): Promise<boolean>;
+}
 
 export interface OryxPanelHandle {
   onActivate(): void;
@@ -13,7 +24,7 @@ interface GitHubRun {
   artifacts_url: string;
 }
 
-export function initOryxPanel(): OryxPanelHandle {
+export function initOryxPanel(deps?: OryxPanelDeps): OryxPanelHandle {
   const oryxIframe = document.getElementById("oryxIframe") as HTMLIFrameElement;
   const oryxRevBadge = document.getElementById("oryxRevBadge") as HTMLElement;
   const qmkRevBadge = document.getElementById("qmkRevBadge") as HTMLElement;
@@ -174,12 +185,58 @@ export function initOryxPanel(): OryxPanelHandle {
     throw new Error("No .bin file found inside artifact ZIP");
   }
 
-  async function flashBufferWithProgress(buf: ArrayBuffer, label: string, device?: USBDevice): Promise<void> {
+  async function acquireDfuDeviceWithAutoReboot(): Promise<{ device: USBDevice; flashKb?: number }> {
+    const fw = deps?.getFirmwareInfo();
+    const flashKb = fw?.flashKb || undefined;
+    const existing = await findAuthorizedDfuDevice();
+    if (existing) {
+      oryxBuildStatus.textContent = "Using previously authorized STM32 DFU bootloader (VID 0x0483 / PID 0xDF11).";
+      return { device: existing, flashKb };
+    }
+    if (fw?.connected && fw.protocolVer >= 6 && deps) {
+      oryxBuildStatus.textContent = "REBOOTING MOONLANDER INTO STM32 DFU BOOTLOADER (NO PAPERCLIP)...";
+      await deps.rebootToBootloader();
+      const rebooted = await waitForAuthorizedDfuDevice(2400);
+      if (rebooted) {
+        return { device: rebooted, flashKb };
+      }
+      try {
+        const picked = await requestDfuDevice((line) => {
+          oryxBuildStatus.textContent = line;
+        });
+        return { device: picked, flashKb };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "SecurityError") {
+          throw new Error(
+            "Moonlander is now in DFU bootloader mode — click 2. FLASH KEYBOARD (DFU) once more to authorize STM32 BOOTLOADER."
+          );
+        }
+        throw err;
+      }
+    }
+    if (fw?.connected && fw.protocolVer < 6) {
+      oryxBuildStatus.textContent = `Keyboard is on Jukebox v${fw.protocolVer} (auto-DFU requires v6) — poke Reset pinhole once, then select STM32 BOOTLOADER.`;
+    }
+    const picked = await requestDfuDevice((line) => {
+      if (!(fw?.connected && fw.protocolVer < 6)) {
+        oryxBuildStatus.textContent = line;
+      }
+    });
+    return { device: picked, flashKb };
+  }
+
+  async function flashBufferWithProgress(
+    buf: ArrayBuffer,
+    label: string,
+    device?: USBDevice,
+    flashKb?: number
+  ): Promise<void> {
     if (dfuProgressWrap) dfuProgressWrap.style.display = "block";
     if (dfuProgressBar) dfuProgressBar.style.width = "0%";
     oryxBuildStatus.textContent = `FLASHING ${label} VIA WEBUSB DFU...`;
     await flashBinViaWebUsb(buf, {
       device,
+      flashKb,
       onProgress(pct, step) {
         if (dfuProgressBar) dfuProgressBar.style.width = `${pct}%`;
         oryxBuildStatus.textContent = `[DFU ${pct}%] ${step}`;
@@ -203,9 +260,7 @@ export function initOryxPanel(): OryxPanelHandle {
           throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
         }
 
-        const dfuDevice = await requestDfuDevice((line) => {
-          oryxBuildStatus.textContent = line;
-        });
+        const { device: dfuDevice, flashKb } = await acquireDfuDeviceWithAutoReboot();
 
         oryxBuildStatus.textContent = "FETCHING LATEST CI FIRMWARE .BIN...";
         let binBuf: ArrayBuffer | null = null;
@@ -248,7 +303,7 @@ export function initOryxPanel(): OryxPanelHandle {
           label = `${extracted.name} (run #${run.run_number})`;
         }
 
-        await flashBufferWithProgress(binBuf, label, dfuDevice);
+        await flashBufferWithProgress(binBuf, label, dfuDevice, flashKb);
       } catch (err) {
         oryxBuildStatus.textContent = "CI DFU ERROR: " + (err instanceof Error ? err.message : String(err));
       } finally {
@@ -269,7 +324,9 @@ export function initOryxPanel(): OryxPanelHandle {
       if (!file) return;
       btnFlashDfuFile.disabled = true;
       try {
-        await flashBufferWithProgress(await file.arrayBuffer(), file.name);
+        const buf = await file.arrayBuffer();
+        const { device: dfuDevice, flashKb } = await acquireDfuDeviceWithAutoReboot();
+        await flashBufferWithProgress(buf, file.name, dfuDevice, flashKb);
       } catch (err) {
         oryxBuildStatus.textContent = "DFU ERROR: " + (err instanceof Error ? err.message : String(err));
       } finally {

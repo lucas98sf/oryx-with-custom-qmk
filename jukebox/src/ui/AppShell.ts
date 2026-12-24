@@ -77,10 +77,13 @@ const StudioBootMount = Mount.make(
       if (!booted) {
         booted = true;
         applyBodyTheme(readInitialTheme());
-        initMusicJukebox();
+        const jukebox = initMusicJukebox();
         const wireless = initWirelessStudio();
         initWirelessSerial({ getZgifBinary: wireless.buildZgifBinary });
-        oryxHandle = initOryxPanel();
+        oryxHandle = initOryxPanel({
+          getFirmwareInfo: jukebox.getFirmwareInfo,
+          rebootToBootloader: jukebox.rebootToBootloader,
+        });
       }
       return Component.noop;
     })

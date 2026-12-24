@@ -75,6 +75,7 @@ interface USBAlternateInterface {
   interfaceClass: number;
   interfaceSubclass: number;
   interfaceProtocol: number;
+  readonly interfaceName?: string | null;
 }
 
 interface USBInterface {

@@ -7,7 +7,7 @@ extern void set_layer_color(int layer);
 // USB Raw HID Jukebox protocol + STM32F303 persistent song slots (coexists with ZSA Oryx / Keymapp).
 #define JUKEBOX_HID_MAGIC_0    0xAE
 #define JUKEBOX_HID_MAGIC_1    0x56
-#define JUKEBOX_PROTOCOL_VER   5
+#define JUKEBOX_PROTOCOL_VER   6
 #define JUKEBOX_MAX_NOTES      512
 #define JUKEBOX_RAW_EPSIZE     32
 #ifndef JUKEBOX_FW_LABEL
@@ -43,6 +43,7 @@ enum jukebox_hid_cmd {
   JUKEBOX_CMD_SLOT_INFO  = 0x0A,
   JUKEBOX_CMD_SLOT_SWAP  = 0x0B,
   JUKEBOX_CMD_SLOT_READ  = 0x0C,
+  JUKEBOX_CMD_BOOTLOADER = 0x0D,
 };
 
 typedef struct {
@@ -488,6 +489,17 @@ void __wrap_raw_hid_receive(uint8_t *data, uint8_t length) {
         jukebox_pending_cmd    = JUKEBOX_CMD_SLOT_SWAP;
       }
       break;
+    case JUKEBOX_CMD_BOOTLOADER:
+      if (length >= 5 && data[3] == 0xB0 && data[4] == 0x07) {
+        uint8_t resp[JUKEBOX_RAW_EPSIZE] = {0};
+        resp[0] = JUKEBOX_HID_MAGIC_0;
+        resp[1] = JUKEBOX_HID_MAGIC_1;
+        resp[2] = 0x8D;
+        resp[3] = 0;
+        raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
+        jukebox_pending_cmd = JUKEBOX_CMD_BOOTLOADER;
+      }
+      break;
     default:
       break;
   }
@@ -567,6 +579,11 @@ void housekeeping_task_user(void) {
         raw_hid_send(resp, JUKEBOX_RAW_EPSIZE);
         break;
       }
+      case JUKEBOX_CMD_BOOTLOADER:
+        jukebox_stop_playback();
+        wait_ms(60);
+        reset_keyboard();
+        break;
       default:
         break;
     }

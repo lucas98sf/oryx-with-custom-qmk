@@ -1,8 +1,13 @@
-﻿export function initMusicJukebox() {
-(() => {
+﻿export interface MusicJukeboxHandle {
+  getFirmwareInfo(): { connected: boolean; protocolVer: number; flashKb: number };
+  rebootToBootloader(): Promise<boolean>;
+}
+
+export function initMusicJukebox(): MusicJukeboxHandle {
+return (() => {
   "use strict";
 
-  // --- Constants: ZSA Moonlander Raw HID + Jukebox v5 wire protocol ---
+  // --- Constants: ZSA Moonlander Raw HID + Jukebox v6 wire protocol ---
   const ZSA_VID = 0x3297;
   const RAW_USAGE_PAGE = 0xFF60;
   const RAW_USAGE_ID = 0x61;
@@ -22,6 +27,7 @@
   const CMD_SLOT_INFO  = 0x0A;
   const CMD_SLOT_SWAP  = 0x0B;
   const CMD_SLOT_READ  = 0x0C;
+  const CMD_BOOTLOADER = 0x0D;
 
   const MAX_SLOTS_UI = 10;
   const SLOT_MAX_NOTES_DEFAULT = 252;
@@ -825,6 +831,7 @@
   // WebHID & Persistent Slots state
   let hidDevice: HIDDevice | null = null;
   let firmwareProtocolVer = 0;
+  let firmwareFlashKb = 0;
   let activeSlotCount = MAX_SLOTS_UI;
   let slotMaxNotes = SLOT_MAX_NOTES_DEFAULT;
   let slotsState = Array.from({ length: MAX_SLOTS_UI }, (_, i) => ({
@@ -835,6 +842,7 @@
   let pendingSlotRead: { slotIdx: number; startIdx: number; resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   let pendingSlotSaveAck: { slotIdx: number; resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   let pendingSlotInfo: { slotIdx: number; resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let pendingBootloaderAck: { resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   let slotRefreshGen = 0;
   let slotsBusy = false;
 
@@ -1212,6 +1220,12 @@
       clearTimeout(req.timer);
       req.reject(new Error(reason));
     }
+    if (pendingBootloaderAck) {
+      const req = pendingBootloaderAck;
+      pendingBootloaderAck = null;
+      clearTimeout(req.timer);
+      req.resolve();
+    }
   }
 
   function startPingWatchdog(dev: HIDDevice) {
@@ -1241,6 +1255,7 @@
       clearPingTimers();
       clearPendingHidOps("Keyboard disconnected");
       firmwareProtocolVer = 0;
+      firmwareFlashKb = 0;
       activeSlotCount = MAX_SLOTS_UI;
       slotsBusy = false;
       hidStatus.textContent = "Keyboard: Disconnected";
@@ -1253,6 +1268,7 @@
   async function attachHidDevice(dev: HIDDevice) {
     if (!dev.opened) await dev.open();
     firmwareProtocolVer = 0;
+    firmwareFlashKb = 0;
     dev.oninputreport = (ev: HIDInputReportEvent) => {
       const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
       if (data.length < 4 || data[0] !== MAGIC_0 || data[1] !== MAGIC_1) return;
@@ -1264,17 +1280,20 @@
         if (firmwareProtocolVer >= 3 && data.length >= 15) {
           activeSlotCount = Math.min(MAX_SLOTS_UI, data[9] || 10);
           const flashKb = data[10] | (data[11] << 8);
+          firmwareFlashKb = flashKb;
           slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
           setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${flashKb}KB Flash, ${activeSlotCount} Slots)`, "ok");
           refreshAllSlotsInfo();
         } else if (firmwareProtocolVer === 2 && data.length >= 13) {
           activeSlotCount = 4;
           const flashKb = data[10] | (data[11] << 8);
+          firmwareFlashKb = flashKb;
           slotMaxNotes = data[12] || SLOT_MAX_NOTES_DEFAULT;
           setHidConnected(dev, `Moonlander Ready (v2, ${flashKb}KB Flash, 4 Slots)`, "ok");
           refreshAllSlotsInfo();
         } else {
           activeSlotCount = 0;
+          firmwareFlashKb = 0;
           setHidConnected(dev, `Moonlander Ready (v${firmwareProtocolVer}, ${maxNotes}-note RAM)`, "ok");
         }
       } else if (data[2] === 0x8A && data.length >= 17) {
@@ -1343,6 +1362,13 @@
           pendingSlotRead = null;
           clearTimeout(req.timer);
           req.resolve({ valid, notes });
+        }
+      } else if (data[2] === 0x8D) {
+        if (pendingBootloaderAck) {
+          const req = pendingBootloaderAck;
+          pendingBootloaderAck = null;
+          clearTimeout(req.timer);
+          req.resolve();
         }
       }
     };
@@ -2459,5 +2485,39 @@
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
+
+  return {
+    getFirmwareInfo() {
+      return {
+        connected: Boolean(hidDevice && hidDevice.opened && firmwareProtocolVer > 0),
+        protocolVer: firmwareProtocolVer,
+        flashKb: firmwareFlashKb,
+      };
+    },
+    async rebootToBootloader() {
+      if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 6) return false;
+      const ackPromise = new Promise<void>((resolve) => {
+        if (pendingBootloaderAck) {
+          clearTimeout(pendingBootloaderAck.timer);
+          pendingBootloaderAck.resolve();
+        }
+        const timer = setTimeout(() => {
+          pendingBootloaderAck = null;
+          resolve();
+        }, 600);
+        pendingBootloaderAck = { resolve, timer };
+      });
+      const sent = await sendHidPacket(CMD_BOOTLOADER, [0xB0, 0x07]);
+      if (!sent) {
+        if (pendingBootloaderAck) {
+          clearTimeout(pendingBootloaderAck.timer);
+          pendingBootloaderAck = null;
+        }
+        return false;
+      }
+      await ackPromise;
+      return true;
+    },
+  };
 })();
 }
