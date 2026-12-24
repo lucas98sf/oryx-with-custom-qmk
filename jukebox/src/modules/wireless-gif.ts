@@ -1,53 +1,59 @@
-export function initWirelessStudio() {
-  const gifDropzone = document.getElementById("gifDropzone");
-  const gifFileInput = document.getElementById("gifFileInput");
-  const gifMetaBadge = document.getElementById("gifMetaBadge");
-  const gifSizeBadge = document.getElementById("gifSizeBadge");
-  const rngHostCropY = document.getElementById("rngHostCropY");
-  const rngDongleCropY = document.getElementById("rngDongleCropY");
-  const rngGifDelay = document.getElementById("rngGifDelay");
-  const rngGifMaxFrames = document.getElementById("rngGifMaxFrames");
-  const lblHostCropY = document.getElementById("lblHostCropY");
-  const lblDongleCropY = document.getElementById("lblDongleCropY");
-  const lblGifDelay = document.getElementById("lblGifDelay");
-  const lblGifMaxFrames = document.getElementById("lblGifMaxFrames");
-  const btnGifPlayPause = document.getElementById("btnGifPlayPause");
-  const btnPreviewHostRot = document.getElementById("btnPreviewHostRot");
-  const btnPreviewDongleFlip = document.getElementById("btnPreviewDongleFlip");
-  const btnDlHostH = document.getElementById("btnDlHostH");
-  const btnDlDongleH = document.getElementById("btnDlDongleH");
-  const cvsHost = document.getElementById("cvsHostPreview");
-  const cvsDongle = document.getElementById("cvsDonglePreview");
-  const ctxHost = cvsHost.getContext("2d");
-  const ctxDongle = cvsDongle.getContext("2d");
+export interface WirelessStudioHandle {
+  refreshLocalStatus(): Promise<void>;
+  buildZgifBinary(target: "host" | "dongle"): Uint8Array | null;
+}
 
-  const localApiBadge = document.getElementById("localApiBadge");
-  const btnRefreshPorts = document.getElementById("btnRefreshPorts");
-  const lblPorts = document.getElementById("lblPorts");
-  const btnFlashHost = document.getElementById("btnFlashHost");
-  const btnFlashDongle = document.getElementById("btnFlashDongle");
-  const wirelessLog = document.getElementById("wirelessLog");
+interface EncodedGif {
+  width: number;
+  height: number;
+  frames: number;
+  delayMs: number;
+  palette: Uint16Array;
+  indices: Uint8Array;
+}
 
-  let decodedFrames = [];
+export function initWirelessStudio(): WirelessStudioHandle {
+  const gifDropzone = document.getElementById("gifDropzone") as HTMLElement;
+  const gifFileInput = document.getElementById("gifFileInput") as HTMLInputElement;
+  const gifMetaBadge = document.getElementById("gifMetaBadge") as HTMLElement;
+  const gifSizeBadge = document.getElementById("gifSizeBadge") as HTMLElement;
+  const rngHostCropY = document.getElementById("rngHostCropY") as HTMLInputElement;
+  const rngDongleCropY = document.getElementById("rngDongleCropY") as HTMLInputElement;
+  const rngGifDelay = document.getElementById("rngGifDelay") as HTMLInputElement;
+  const rngGifMaxFrames = document.getElementById("rngGifMaxFrames") as HTMLInputElement;
+  const lblHostCropY = document.getElementById("lblHostCropY") as HTMLElement;
+  const lblDongleCropY = document.getElementById("lblDongleCropY") as HTMLElement;
+  const lblGifDelay = document.getElementById("lblGifDelay") as HTMLElement;
+  const lblGifMaxFrames = document.getElementById("lblGifMaxFrames") as HTMLElement;
+  const btnGifPlayPause = document.getElementById("btnGifPlayPause") as HTMLButtonElement;
+  const btnPreviewHostRot = document.getElementById("btnPreviewHostRot") as HTMLButtonElement;
+  const btnPreviewDongleFlip = document.getElementById("btnPreviewDongleFlip") as HTMLButtonElement;
+  const btnDlHostH = document.getElementById("btnDlHostH") as HTMLButtonElement;
+  const btnDlDongleH = document.getElementById("btnDlDongleH") as HTMLButtonElement;
+  const cvsHost = document.getElementById("cvsHostPreview") as HTMLCanvasElement;
+  const cvsDongle = document.getElementById("cvsDonglePreview") as HTMLCanvasElement;
+  const ctxHost = cvsHost.getContext("2d")!;
+  const ctxDongle = cvsDongle.getContext("2d")!;
+
+  let decodedFrames: ImageBitmap[] = [];
   let playing = true;
   let frameIdx = 0;
-  let timerId = null;
+  let timerId: ReturnType<typeof setInterval> | null = null;
   let hostPreviewRot = 0;
   let donglePreviewFlip = false;
-  let localServerOk = false;
 
-  function getSubsampledFrames() {
+  function getSubsampledFrames(): ImageBitmap[] {
     if (!decodedFrames.length) return [];
     const maxF = parseInt(rngGifMaxFrames.value, 10) || 22;
     if (decodedFrames.length <= maxF) return decodedFrames;
-    const out = [];
+    const out: ImageBitmap[] = [];
     for (let i = 0; i < maxF; i++) {
       out.push(decodedFrames[Math.floor((i * decodedFrames.length) / maxF)]);
     }
     return out;
   }
 
-  function computeCoverCrop(srcW, srcH, dstW, dstH, biasY) {
+  function computeCoverCrop(srcW: number, srcH: number, dstW: number, dstH: number, biasY: number) {
     const srcAspect = srcW / srcH;
     const dstAspect = dstW / dstH;
     if (srcAspect > dstAspect) {
@@ -60,7 +66,7 @@ export function initWirelessStudio() {
     return { sx: 0, sy: Math.round((srcH - cropH) * biasY), sw: cropW, sh: cropH };
   }
 
-  function drawEvaHudHost(ctx) {
+  function drawEvaHudHost(ctx: CanvasRenderingContext2D): void {
     ctx.fillStyle = "#0a080c";
     ctx.fillRect(0, 0, 240, 16);
     ctx.fillStyle = "#dc1826";
@@ -75,10 +81,10 @@ export function initWirelessStudio() {
     ctx.fillStyle = "#0a080c";
     ctx.fillRect(0, 221, 240, 19);
     ctx.fillStyle = "#39d353";
-    ctx.fillText("RF:SYNC | KB:OK", 6, 233);
+    ctx.fillText("RF |||||  |  EXT:USB", 6, 233);
   }
 
-  function drawEvaHudDongle(ctx) {
+  function drawEvaHudDongle(ctx: CanvasRenderingContext2D): void {
     ctx.fillStyle = "#0a080c";
     ctx.fillRect(0, 0, 80, 12);
     ctx.fillStyle = "#dc1826";
@@ -95,7 +101,7 @@ export function initWirelessStudio() {
     ctx.fillText("RF | USB |", 4, 155);
   }
 
-  function renderPreviewFrame() {
+  function renderPreviewFrame(): void {
     const frames = getSubsampledFrames();
     if (!frames.length) return;
     const bmp = frames[frameIdx % frames.length];
@@ -125,7 +131,7 @@ export function initWirelessStudio() {
     ctxDongle.restore();
   }
 
-  function restartPreviewTimer() {
+  function restartPreviewTimer(): void {
     if (timerId) clearInterval(timerId);
     const delay = parseInt(rngGifDelay.value, 10) || 80;
     timerId = setInterval(() => {
@@ -136,17 +142,17 @@ export function initWirelessStudio() {
     }, delay);
   }
 
-  async function loadGifFile(file) {
-    decodedFrames.forEach((b) => b.close && b.close());
+  async function loadGifFile(file: File): Promise<void> {
+    decodedFrames.forEach((b) => b.close?.());
     decodedFrames = [];
     frameIdx = 0;
 
     const buf = await file.arrayBuffer();
-    if ("ImageDecoder" in window && (file.type === "image/gif" || file.type === "image/webp")) {
+    if (typeof ImageDecoder !== "undefined" && (file.type === "image/gif" || file.type === "image/webp")) {
       try {
         const decoder = new ImageDecoder({ data: buf, type: file.type });
         await decoder.tracks.ready;
-        const count = decoder.tracks.selectedTrack.frameCount || 1;
+        const count = decoder.tracks.selectedTrack?.frameCount || 1;
         for (let i = 0; i < count; i++) {
           const res = await decoder.decode({ frameIndex: i });
           const bmp = await createImageBitmap(res.image);
@@ -167,22 +173,21 @@ export function initWirelessStudio() {
     btnGifPlayPause.disabled = false;
     btnDlHostH.disabled = false;
     btnDlDongleH.disabled = false;
-    updateFlashButtons();
     renderPreviewFrame();
     restartPreviewTimer();
   }
 
-  function encodeIndexedGif(dstW, dstH, biasY) {
+  function encodeIndexedGif(dstW: number, dstH: number, biasY: number): EncodedGif {
     const frames = getSubsampledFrames();
     const delayMs = parseInt(rngGifDelay.value, 10) || 80;
     const off = document.createElement("canvas");
     off.width = dstW;
     off.height = dstH;
-    const octx = off.getContext("2d", { willReadFrequently: true });
+    const octx = off.getContext("2d", { willReadFrequently: true })!;
     octx.imageSmoothingEnabled = false;
 
-    const allFrames = [];
-    const freq = new Map();
+    const allFrames: Uint16Array[] = [];
+    const freq = new Map<number, number>();
     for (const bmp of frames) {
       const c = computeCoverCrop(bmp.width, bmp.height, dstW, dstH, biasY);
       octx.clearRect(0, 0, dstW, dstH);
@@ -202,7 +207,7 @@ export function initWirelessStudio() {
     const sorted = Array.from(freq.entries()).sort((a, b) => b[1] - a[1]).slice(0, 256);
     const palette = new Uint16Array(256);
     const palR = new Int32Array(256), palG = new Int32Array(256), palB = new Int32Array(256);
-    const palMap = new Map();
+    const palMap = new Map<number, number>();
     const pCount = sorted.length;
     for (let i = 0; i < pCount; i++) {
       const be = sorted[i][0];
@@ -241,7 +246,7 @@ export function initWirelessStudio() {
     return { width: dstW, height: dstH, frames: frames.length, delayMs, palette, indices };
   }
 
-  function buildZgifBinary(target) {
+  function buildZgifBinary(target: "host" | "dongle"): Uint8Array | null {
     if (!decodedFrames.length) return null;
     const isHost = target === "host";
     const enc = encodeIndexedGif(
@@ -249,24 +254,23 @@ export function initWirelessStudio() {
       isHost ? 102 : 132,
       (parseInt(isHost ? rngHostCropY.value : rngDongleCropY.value, 10) || 0) / 100
     );
-    const hdrSize = 528; // sizeof(wireless_gif_header_t)
+    const hdrSize = 528;
     const out = new Uint8Array(hdrSize + enc.indices.length);
     const view = new DataView(out.buffer);
-    view.setUint32(0, 0x4649475a, true); // 'ZGIF'
+    view.setUint32(0, 0x4649475a, true);
     view.setUint16(4, enc.width, true);
     view.setUint16(6, enc.height, true);
     view.setUint16(8, enc.frames, true);
     view.setUint16(10, enc.delayMs, true);
     view.setUint32(12, 0, true);
     for (let i = 0; i < 256; i++) {
-      // Palette stored as little-endian uint16_t holding the big-endian RGB565 word
       view.setUint16(16 + i * 2, enc.palette[i], true);
     }
     out.set(enc.indices, hdrSize);
     return out;
   }
 
-  function buildIndexedHeader(prefix, dstW, dstH, biasY) {
+  function buildIndexedHeader(prefix: string, dstW: number, dstH: number, biasY: number): string {
     const enc = encodeIndexedGif(dstW, dstH, biasY);
     const frameSize = enc.width * enc.height;
     const UP = prefix.toUpperCase();
@@ -282,7 +286,7 @@ export function initWirelessStudio() {
       `static const uint16_t ${prefix}_palette[256] = {`,
     ];
     for (let i = 0; i < 256; i += 16) {
-      const row = [];
+      const row: string[] = [];
       for (let j = 0; j < 16; j++) row.push("0x" + enc.palette[i + j].toString(16).toUpperCase().padStart(4, "0"));
       lines.push("    " + row.join(",") + ",");
     }
@@ -291,7 +295,7 @@ export function initWirelessStudio() {
     for (let f = 0; f < enc.frames; f++) {
       lines.push("  {");
       const base = f * frameSize;
-      let row = [];
+      let row: string[] = [];
       for (let i = 0; i < frameSize; i++) {
         row.push("0x" + enc.indices[base + i].toString(16).toUpperCase().padStart(2, "0"));
         if (row.length === 24 || i === frameSize - 1) {
@@ -305,7 +309,7 @@ export function initWirelessStudio() {
     return lines.join("\n");
   }
 
-  function downloadText(filename, text) {
+  function downloadText(filename: string, text: string): void {
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -315,76 +319,16 @@ export function initWirelessStudio() {
     URL.revokeObjectURL(url);
   }
 
-  function updateFlashButtons() {
-    if (btnFlashHost) btnFlashHost.disabled = !localServerOk;
-    if (btnFlashDongle) btnFlashDongle.disabled = !localServerOk;
-  }
-
-  async function refreshLocalStatus() {
-    if (!localApiBadge) return;
-    try {
-      const r = await fetch("/api/wireless/status");
-      if (!r.ok) throw new Error("not local");
-      const data = await r.json();
-      localServerOk = !!data.idfAvailable;
-      localApiBadge.textContent = localServerOk ? "LOCAL IDF READY" : "LOCAL (NO IDF)";
-      localApiBadge.className = "badge " + (localServerOk ? "ok" : "warn");
-      lblPorts.textContent = `HOST: ${data.hostPort || "--"} | DONGLE: ${data.donglePort || "--"}`;
-      wirelessLog.textContent = `LOCAL SERVER CONNECTED\nHOST COM  : ${data.hostPort || "NOT DETECTED"}\nDONGLE COM: ${data.donglePort || "NOT DETECTED (HOLD BOOT)"}`;
-    } catch {
-      localServerOk = false;
-      localApiBadge.textContent = "STATIC / PAGES MODE";
-      localApiBadge.className = "badge warn";
-      wirelessLog.textContent = "Run jukebox\\jukebox.cmd locally for 1-click Build & Flash.\nYou can still preview and download .h files here.";
-    }
-    updateFlashButtons();
-  }
-
-  async function saveAndFlash(target) {
-    btnFlashHost.disabled = true;
-    btnFlashDongle.disabled = true;
-    try {
-      if (decodedFrames.length > 0) {
-        wirelessLog.textContent = `ENCODING ${target.toUpperCase()} RGB565 HEADER...`;
-        const content = target === "host"
-          ? buildIndexedHeader("asuka_host", 120, 102, parseInt(rngHostCropY.value, 10) / 100)
-          : buildIndexedHeader("asuka_dongle", 80, 132, parseInt(rngDongleCropY.value, 10) / 100);
-        const saveRes = await fetch("/api/wireless/save-header", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target, content }),
-        });
-        const saveJson = await saveRes.json();
-        if (!saveJson.ok) throw new Error(saveJson.error || "Save failed");
-        wirelessLog.textContent = `SAVED ${saveJson.path} (${Math.round(saveJson.bytes / 1024)} KB).\nBUILDING & FLASHING ${target.toUpperCase()}...`;
-      } else {
-        wirelessLog.textContent = `BUILDING & FLASHING CURRENT ${target.toUpperCase()} FIRMWARE...`;
-      }
-
-      const flashRes = await fetch("/api/wireless/flash", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target }),
-      });
-      const flashJson = await flashRes.json();
-      wirelessLog.textContent = (flashJson.ok ? `FLASH OK (${flashJson.port})\n\n` : `FLASH FAILED (exit ${flashJson.exitCode})\n\n`) + (flashJson.output || "");
-    } catch (err) {
-      wirelessLog.textContent = "ERROR: " + err.message;
-    } finally {
-      updateFlashButtons();
-    }
-  }
-
   gifDropzone.addEventListener("click", () => gifFileInput.click());
   gifDropzone.addEventListener("dragover", (e) => { e.preventDefault(); gifDropzone.classList.add("dragover"); });
   gifDropzone.addEventListener("dragleave", () => gifDropzone.classList.remove("dragover"));
   gifDropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     gifDropzone.classList.remove("dragover");
-    if (e.dataTransfer.files[0]) loadGifFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files[0]) void loadGifFile(e.dataTransfer.files[0]);
   });
   gifFileInput.addEventListener("change", () => {
-    if (gifFileInput.files[0]) loadGifFile(gifFileInput.files[0]);
+    if (gifFileInput.files?.[0]) void loadGifFile(gifFileInput.files[0]);
   });
 
   rngHostCropY.addEventListener("input", () => { lblHostCropY.textContent = rngHostCropY.value + "%"; renderPreviewFrame(); });
@@ -419,9 +363,8 @@ export function initWirelessStudio() {
     downloadText("asuka_dongle_anim.h", buildIndexedHeader("asuka_dongle", 80, 132, parseInt(rngDongleCropY.value, 10) / 100));
   });
 
-  if (btnRefreshPorts) btnRefreshPorts.addEventListener("click", refreshLocalStatus);
-  if (btnFlashHost) btnFlashHost.addEventListener("click", () => saveAndFlash("host"));
-  if (btnFlashDongle) btnFlashDongle.addEventListener("click", () => saveAndFlash("dongle"));
-
-  return { refreshLocalStatus, buildZgifBinary };
+  return {
+    async refreshLocalStatus() {},
+    buildZgifBinary,
+  };
 }

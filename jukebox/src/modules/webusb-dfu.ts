@@ -16,7 +16,7 @@ const DFU_STATE_DFU_MANIFEST = 7;
 const DFU_STATE_DFU_MANIFEST_WAIT_RESET = 8;
 const DFU_STATE_DFU_ERROR = 10;
 
-const CRC_TABLE = (() => {
+const CRC_TABLE: Uint32Array = (() => {
   const t = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
     let c = i;
@@ -26,8 +26,7 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-// USB DFU 1.1 dwCRC is the UN-INVERTED IEEE CRC-32 accumulator (no final ^ 0xFFFFFFFF)
-function dfuRawCrc32(bytes, end) {
+function dfuRawCrc32(bytes: Uint8Array, end: number): number {
   let crc = 0xffffffff;
   for (let i = 0; i < end; i++) {
     crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
@@ -35,14 +34,14 @@ function dfuRawCrc32(bytes, end) {
   return crc >>> 0;
 }
 
-export function stripDfuSuffix(rawBytes, log = () => {}) {
+export function stripDfuSuffix(rawBytes: Uint8Array, log: (line: string) => void = () => {}): Uint8Array {
   if (rawBytes.length >= 16) {
     const off = rawBytes.length - 16;
     const isUfd =
-      rawBytes[off + 8] === 0x55 && // 'U'
-      rawBytes[off + 9] === 0x46 && // 'F'
-      rawBytes[off + 10] === 0x44 && // 'D'
-      rawBytes[off + 11] === 0x10;   // suffix length 16
+      rawBytes[off + 8] === 0x55 &&
+      rawBytes[off + 9] === 0x46 &&
+      rawBytes[off + 10] === 0x44 &&
+      rawBytes[off + 11] === 0x10;
     if (isUfd) {
       const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
       const vid = view.getUint16(off + 4, true);
@@ -62,11 +61,17 @@ export function stripDfuSuffix(rawBytes, log = () => {}) {
   return rawBytes;
 }
 
-export function isWebUsbSupported() {
-  return typeof navigator !== "undefined" && "usb" in navigator;
+export function isWebUsbSupported(): boolean {
+  return typeof navigator !== "undefined" && Boolean(navigator.usb);
 }
 
-async function getStatus(dev, iface) {
+interface DfuStatus {
+  status: number;
+  pollMs: number;
+  state: number;
+}
+
+async function getStatus(dev: USBDevice, iface: number): Promise<DfuStatus> {
   const res = await dev.controlTransferIn(
     { requestType: "class", recipient: "interface", request: DFU_GETSTATUS, value: 0, index: iface },
     6
@@ -80,7 +85,7 @@ async function getStatus(dev, iface) {
   return { status, pollMs, state };
 }
 
-async function clearErrorIfNeeded(dev, iface) {
+async function clearErrorIfNeeded(dev: USBDevice, iface: number): Promise<DfuStatus> {
   let st = await getStatus(dev, iface);
   if (st.state === DFU_STATE_DFU_ERROR) {
     await dev.controlTransferOut({
@@ -95,19 +100,23 @@ async function clearErrorIfNeeded(dev, iface) {
   return st;
 }
 
-async function dnload(dev, iface, blockNum, data) {
+async function dnload(dev: USBDevice, iface: number, blockNum: number, data: Uint8Array): Promise<DfuStatus> {
   const res = await dev.controlTransferOut(
     { requestType: "class", recipient: "interface", request: DFU_DNLOAD, value: blockNum, index: iface },
-    data
+    data.slice()
   );
   if (res.status !== "ok") {
     throw new Error(`DFU_DNLOAD block ${blockNum} failed (${res.status})`);
   }
   let st = await getStatus(dev, iface);
   if (st.pollMs > 0) await new Promise((r) => setTimeout(r, st.pollMs));
-  // Poll until transfer finishes processing
   let guard = 0;
-  while (st.state !== DFU_STATE_DFU_DNLOAD_IDLE && st.state !== DFU_STATE_DFU_IDLE && st.state !== DFU_STATE_DFU_MANIFEST && st.state !== DFU_STATE_DFU_MANIFEST_WAIT_RESET) {
+  while (
+    st.state !== DFU_STATE_DFU_DNLOAD_IDLE &&
+    st.state !== DFU_STATE_DFU_IDLE &&
+    st.state !== DFU_STATE_DFU_MANIFEST &&
+    st.state !== DFU_STATE_DFU_MANIFEST_WAIT_RESET
+  ) {
     if (st.state === DFU_STATE_DFU_ERROR) {
       throw new Error(`DFU error status=${st.status} during block ${blockNum}`);
     }
@@ -118,20 +127,22 @@ async function dnload(dev, iface, blockNum, data) {
   return st;
 }
 
-function dfuseCmd(opcode, addr) {
+function dfuseCmd(opcode: number, addr: number): Uint8Array {
   const buf = new Uint8Array(5);
   buf[0] = opcode;
   new DataView(buf.buffer).setUint32(1, addr, true);
   return buf;
 }
 
-function findDfuInterface(dev) {
-  for (const alt of dev.configuration.interfaces[0]?.alternates || []) {
+function findDfuInterface(dev: USBDevice): { iface: number; alt: number } {
+  const cfg = dev.configuration;
+  if (!cfg) return { iface: 0, alt: 0 };
+  for (const alt of cfg.interfaces[0]?.alternates || []) {
     if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
       return { iface: 0, alt: alt.alternateSetting };
     }
   }
-  for (const intf of dev.configuration.interfaces) {
+  for (const intf of cfg.interfaces) {
     for (const alt of intf.alternates) {
       if (alt.interfaceClass === 0xfe && alt.interfaceSubclass === 0x01) {
         return { iface: intf.interfaceNumber, alt: alt.alternateSetting };
@@ -141,8 +152,16 @@ function findDfuInterface(dev) {
   return { iface: 0, alt: 0 };
 }
 
-export async function flashBinViaWebUsb(arrayBuffer, { onProgress = () => {}, onLog = () => {} } = {}) {
-  if (!isWebUsbSupported()) {
+export interface FlashCallbacks {
+  onProgress?: (pct: number, step: string) => void;
+  onLog?: (line: string) => void;
+}
+
+export async function flashBinViaWebUsb(
+  arrayBuffer: ArrayBuffer,
+  { onProgress = () => {}, onLog = () => {} }: FlashCallbacks = {}
+): Promise<void> {
+  if (!isWebUsbSupported() || !navigator.usb) {
     throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
   }
   const raw = new Uint8Array(arrayBuffer);
@@ -154,7 +173,7 @@ export async function flashBinViaWebUsb(arrayBuffer, { onProgress = () => {}, on
     );
   }
 
-  onLog(`Requesting STM32 DFU bootloader (VID 0x0483 / PID 0xDF11)...`);
+  onLog("Requesting STM32 DFU bootloader (VID 0x0483 / PID 0xDF11)...");
   const dev = await navigator.usb.requestDevice({
     filters: [{ vendorId: STM32_DFU_VID, productId: STM32_DFU_PID }],
   });
@@ -167,29 +186,26 @@ export async function flashBinViaWebUsb(arrayBuffer, { onProgress = () => {}, on
     await dev.selectAlternateInterface(iface, alt);
     await clearErrorIfNeeded(dev, iface);
 
-    // 1. Page-erase ONLY pages covered by firmware (preserves 0x0803D800..0x0803FFFF)
     const numPages = Math.ceil(fw.length / PAGE_SIZE);
     onLog(`Erasing ${numPages} × 2KB pages (0x08000000..0x${(FLASH_BASE + numPages * PAGE_SIZE).toString(16).toUpperCase()})...`);
-    onLog(`Preserving Jukebox song slots at 0x0803D800..0x0803FFFF (top 10KB untouched).`);
+    onLog("Preserving Jukebox song slots at 0x0803D800..0x0803FFFF (top 10KB untouched).");
     for (let p = 0; p < numPages; p++) {
       const addr = FLASH_BASE + p * PAGE_SIZE;
-      await dnload(dev, iface, 0, dfuseCmd(0x41, addr)); // ERASE_PAGE
+      await dnload(dev, iface, 0, dfuseCmd(0x41, addr));
       onProgress(Math.round(((p + 1) / numPages) * 40), `Erasing page ${p + 1}/${numPages}`);
     }
 
-    // 2. Program firmware in 2048-byte DfuSe blocks starting at FLASH_BASE
     onLog(`Writing ${fw.length} bytes...`);
     const totalBlocks = Math.ceil(fw.length / TRANSFER_SIZE);
     for (let b = 0; b < totalBlocks; b++) {
       const off = b * TRANSFER_SIZE;
       const addr = FLASH_BASE + off;
       const chunk = fw.subarray(off, Math.min(off + TRANSFER_SIZE, fw.length));
-      await dnload(dev, iface, 0, dfuseCmd(0x21, addr)); // SET_ADDRESS_POINTER
+      await dnload(dev, iface, 0, dfuseCmd(0x21, addr));
       await dnload(dev, iface, 2, chunk);
       onProgress(40 + Math.round(((b + 1) / totalBlocks) * 55), `Writing block ${b + 1}/${totalBlocks}`);
     }
 
-    // 3. Leave DFU & reboot keyboard into new firmware
     onLog("Exiting DFU & rebooting Moonlander...");
     await dnload(dev, iface, 0, dfuseCmd(0x21, FLASH_BASE));
     await dev.controlTransferOut(

@@ -1,4 +1,4 @@
-const CACHE_NAME = "moonlander-jukebox-v2";
+const CACHE_NAME = "moonlander-jukebox-v3";
 const APP_SHELL = [
   "./",
   "./index.html",

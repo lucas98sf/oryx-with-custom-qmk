@@ -56,7 +56,7 @@ body {
 }
 
 .container {
-  max-width: 1200px;
+  max-width: min(1780px, 96vw);
   margin: 0 auto;
   display: grid;
   gap: 14px;
@@ -126,6 +126,12 @@ header.nerv-header {
   border-color: var(--warn);
   color: var(--warn);
   background: rgba(255, 183, 3, 0.08);
+}
+
+.badge.build {
+  border-color: #38bdf8;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.1);
 }
 
 /* --- Navigation Tabs --- */
@@ -675,11 +681,12 @@ textarea#cOutput {
   letter-spacing: 0.06em;
 }
 
-pre#wirelessLog {
+pre#wirelessLog,
+pre.serial-log {
   margin: 0;
   padding: 10px 12px;
-  min-height: 90px;
-  max-height: 220px;
+  min-height: 110px;
+  max-height: 260px;
   overflow: auto;
   background: var(--code-bg);
   border: 1px solid var(--border);
@@ -689,19 +696,110 @@ pre#wirelessLog {
   white-space: pre-wrap;
 }
 
+.wireless-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.wireless-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.lcd-host-canvas {
+  width: 200px;
+  height: 200px;
+}
+
+.lcd-dongle-canvas {
+  width: 100px;
+  height: 200px;
+}
+
 .oryx-frame-wrap {
   border: 1px solid var(--border-strong);
   background: var(--code-bg);
-  height: clamp(460px, calc(100vh - 285px), 680px);
+  height: clamp(460px, calc(100vh - 285px), 740px);
   overflow: hidden;
   position: relative;
 }
 
 .oryx-frame-wrap iframe {
-  width: calc(100% / var(--oryx-zoom, 0.75));
-  height: calc(100% / var(--oryx-zoom, 0.75));
-  transform: scale(var(--oryx-zoom, 0.75));
+  width: calc(100% / var(--oryx-zoom, 0.85));
+  height: calc(100% / var(--oryx-zoom, 0.85));
+  transform: scale(var(--oryx-zoom, 0.85));
   transform-origin: 0 0;
   border: 0;
   display: block;
+}
+
+/* --- 1920x1080 Widescreen Command-Center Layout --- */
+@media (min-width: 1520px) {
+  body {
+    padding: 18px 28px 36px;
+  }
+
+  .container {
+    gap: 16px;
+  }
+
+  .grid-2 {
+    grid-template-columns: 1.18fr 0.82fr;
+    gap: 16px;
+  }
+
+  .controls-grid {
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  }
+
+  canvas#roll {
+    height: 204px;
+  }
+
+  .slots-grid {
+    gap: 12px;
+  }
+
+  .slot-card {
+    padding: 12px 13px;
+  }
+
+  .slot-actions {
+    flex-wrap: nowrap;
+  }
+
+  .slot-actions button {
+    flex: 1 1 0;
+    padding: 4px 6px;
+    white-space: nowrap;
+  }
+
+  .wireless-workspace {
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .lcd-host-canvas {
+    width: 240px;
+    height: 240px;
+  }
+
+  .lcd-dongle-canvas {
+    width: 120px;
+    height: 240px;
+  }
+
+  pre.serial-log {
+    flex: 1 1 auto;
+    min-height: 230px;
+    max-height: 400px;
+  }
+
+  .oryx-frame-wrap {
+    height: clamp(560px, calc(100vh - 220px), 880px);
+  }
 }

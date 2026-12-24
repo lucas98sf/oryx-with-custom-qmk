@@ -1,36 +1,51 @@
-import { flashBinViaWebUsb, isWebUsbSupported } from "./webusb-dfu.js";
+import { flashBinViaWebUsb, isWebUsbSupported } from "./webusb-dfu";
 
-export function initOryxPanel() {
-  const oryxIframe = document.getElementById("oryxIframe");
-  const oryxRevBadge = document.getElementById("oryxRevBadge");
-  const qmkRevBadge = document.getElementById("qmkRevBadge");
-  const oryxRunBadge = document.getElementById("oryxRunBadge");
-  const oryxBuildStatus = document.getElementById("oryxBuildStatus");
-  const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild");
-  const btnDownloadAndKeymapp = document.getElementById("btnDownloadAndKeymapp");
-  const btnFetchAndFlashDfu = document.getElementById("btnFetchAndFlashDfu");
-  const txtGhToken = document.getElementById("txtGhToken");
-  const btnFlashDfuFile = document.getElementById("btnFlashDfuFile");
-  const dfuFileInput = document.getElementById("dfuFileInput");
-  const dfuProgressWrap = document.getElementById("dfuProgressWrap");
-  const dfuProgressBar = document.getElementById("dfuProgressBar");
-  const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns");
-  const lnkOryxActions = document.getElementById("lnkOryxActions");
-  const oryxFrameWrap = document.getElementById("oryxFrameWrap");
-  const rngOryxZoom = document.getElementById("rngOryxZoom");
-  const lblOryxZoom = document.getElementById("lblOryxZoom");
+export interface OryxPanelHandle {
+  onActivate(): void;
+}
 
-  function applyZoom(pct) {
-    const clamped = Math.max(55, Math.min(100, parseInt(pct, 10) || 75));
+interface GitHubRun {
+  run_number: number;
+  status: string;
+  conclusion: string | null;
+  updated_at: string;
+  html_url: string;
+  artifacts_url: string;
+}
+
+export function initOryxPanel(): OryxPanelHandle {
+  const oryxIframe = document.getElementById("oryxIframe") as HTMLIFrameElement;
+  const oryxRevBadge = document.getElementById("oryxRevBadge") as HTMLElement;
+  const qmkRevBadge = document.getElementById("qmkRevBadge") as HTMLElement;
+  const oryxRunBadge = document.getElementById("oryxRunBadge") as HTMLElement;
+  const oryxBuildStatus = document.getElementById("oryxBuildStatus") as HTMLElement;
+  const btnTriggerOryxBuild = document.getElementById("btnTriggerOryxBuild") as HTMLButtonElement;
+  const btnDownloadAndKeymapp = document.getElementById("btnDownloadAndKeymapp") as HTMLButtonElement;
+  const btnFetchAndFlashDfu = document.getElementById("btnFetchAndFlashDfu") as HTMLButtonElement | null;
+  const txtGhToken = document.getElementById("txtGhToken") as HTMLInputElement | null;
+  const btnFlashDfuFile = document.getElementById("btnFlashDfuFile") as HTMLButtonElement | null;
+  const dfuFileInput = document.getElementById("dfuFileInput") as HTMLInputElement | null;
+  const dfuProgressWrap = document.getElementById("dfuProgressWrap") as HTMLElement | null;
+  const dfuProgressBar = document.getElementById("dfuProgressBar") as HTMLElement | null;
+  const btnRefreshOryxRuns = document.getElementById("btnRefreshOryxRuns") as HTMLButtonElement;
+  const lnkOryxActions = document.getElementById("lnkOryxActions") as HTMLAnchorElement;
+  const oryxFrameWrap = document.getElementById("oryxFrameWrap") as HTMLElement;
+  const rngOryxZoom = document.getElementById("rngOryxZoom") as HTMLInputElement;
+  const lblOryxZoom = document.getElementById("lblOryxZoom") as HTMLElement;
+
+  function applyZoom(pct: string | number): void {
+    const clamped = Math.max(55, Math.min(100, parseInt(String(pct), 10) || 85));
     oryxFrameWrap.style.setProperty("--oryx-zoom", String(clamped / 100));
     rngOryxZoom.value = String(clamped);
     lblOryxZoom.textContent = `${clamped}%`;
     localStorage.setItem("ml_oryx_zoom", String(clamped));
   }
-  applyZoom(localStorage.getItem("ml_oryx_zoom") || "75");
+
+  const defaultZoom = window.innerWidth >= 1600 ? "85" : "75";
+  applyZoom(localStorage.getItem("ml_oryx_zoom") || defaultZoom);
   rngOryxZoom.addEventListener("input", () => applyZoom(rngOryxZoom.value));
 
-  async function refreshRepoVersions() {
+  async function refreshRepoVersions(): Promise<void> {
     try {
       const res = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits?sha=oryx&per_page=1");
       if (res.ok) {
@@ -46,14 +61,14 @@ export function initOryxPanel() {
     }
   }
 
-  async function refreshOryxRuns() {
-    refreshRepoVersions();
+  async function refreshOryxRuns(): Promise<void> {
+    void refreshRepoVersions();
     oryxRunBadge.textContent = "CHECKING...";
     try {
       const r = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?per_page=1");
       if (!r.ok) throw new Error("HTTP " + r.status);
-      const data = await r.json();
-      const run = data.workflow_runs && data.workflow_runs[0];
+      const data = (await r.json()) as { workflow_runs?: GitHubRun[] };
+      const run = data.workflow_runs?.[0];
       if (!run) {
         oryxRunBadge.textContent = "NO RUNS";
         return;
@@ -77,7 +92,7 @@ export function initOryxPanel() {
       const r = await fetch("/api/oryx/build", { method: "POST" });
       if (r.ok) {
         oryxBuildStatus.textContent = "WORKFLOW DISPATCHED VIA LOCAL GH CLI // REFRESHING...";
-        setTimeout(refreshOryxRuns, 2500);
+        setTimeout(() => void refreshOryxRuns(), 2500);
         btnTriggerOryxBuild.disabled = false;
         return;
       }
@@ -87,16 +102,16 @@ export function initOryxPanel() {
     btnTriggerOryxBuild.disabled = false;
   });
 
-  btnRefreshOryxRuns.addEventListener("click", refreshOryxRuns);
+  btnRefreshOryxRuns.addEventListener("click", () => void refreshOryxRuns());
 
   btnDownloadAndKeymapp.addEventListener("click", async () => {
     btnDownloadAndKeymapp.disabled = true;
     oryxBuildStatus.textContent = "DOWNLOADING LATEST .BIN ARTIFACT & LAUNCHING KEYMAPP...";
     try {
       const r = await fetch("/api/oryx/download-latest", { method: "POST" });
-      const j = await r.json();
+      const j = (await r.json()) as { ok?: boolean; output?: string };
       if (r.ok && j.ok) {
-        oryxBuildStatus.textContent = j.output;
+        oryxBuildStatus.textContent = j.output || "DONE";
         btnDownloadAndKeymapp.disabled = false;
         return;
       }
@@ -117,10 +132,9 @@ export function initOryxPanel() {
     });
   }
 
-  async function extractFirstBinFromZip(zipBuffer) {
+  async function extractFirstBinFromZip(zipBuffer: ArrayBuffer): Promise<{ name: string; buffer: ArrayBuffer }> {
     const bytes = new Uint8Array(zipBuffer);
     const view = new DataView(zipBuffer);
-    // Find End of Central Directory (0x06054b50)
     let eocd = -1;
     for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
       if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
@@ -148,8 +162,8 @@ export function initOryxPanel() {
         if (method === 8 && typeof DecompressionStream !== "undefined") {
           const ds = new DecompressionStream("deflate-raw");
           const w = ds.writable.getWriter();
-          w.write(comp);
-          w.close();
+          void w.write(comp);
+          void w.close();
           const out = await new Response(ds.readable).arrayBuffer();
           return { name, buffer: out };
         }
@@ -160,7 +174,7 @@ export function initOryxPanel() {
     throw new Error("No .bin file found inside artifact ZIP");
   }
 
-  async function flashBufferWithProgress(buf, label) {
+  async function flashBufferWithProgress(buf: ArrayBuffer, label: string): Promise<void> {
     if (dfuProgressWrap) dfuProgressWrap.style.display = "block";
     if (dfuProgressBar) dfuProgressBar.style.width = "0%";
     oryxBuildStatus.textContent = `FLASHING ${label} VIA WEBUSB DFU...`;
@@ -184,9 +198,8 @@ export function initOryxPanel() {
       btnFetchAndFlashDfu.disabled = true;
       try {
         oryxBuildStatus.textContent = "FETCHING LATEST CI FIRMWARE .BIN...";
-        let binBuf = null;
+        let binBuf: ArrayBuffer | null = null;
         let label = "firmware.bin";
-        // 1. Try local serve.ps1 proxy first (zero token required)
         try {
           const localRes = await fetch("/api/oryx/latest-bin");
           if (localRes.ok) {
@@ -197,11 +210,10 @@ export function initOryxPanel() {
           }
         } catch {}
 
-        // 2. Fallback to GitHub REST API with optional PAT (for GitHub Pages mode)
         if (!binBuf) {
           const token = (txtGhToken?.value || localStorage.getItem("ml_gh_pat") || "").trim();
           if (!token) {
-            throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) below to fetch directly on GitHub Pages.");
+            throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
           }
           const hdrs = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" };
           const runsRes = await fetch(
@@ -209,13 +221,13 @@ export function initOryxPanel() {
             { headers: hdrs }
           );
           if (!runsRes.ok) throw new Error(`GitHub runs API HTTP ${runsRes.status}`);
-          const runsJson = await runsRes.json();
+          const runsJson = (await runsRes.json()) as { workflow_runs?: GitHubRun[] };
           const run = runsJson.workflow_runs?.[0];
           if (!run) throw new Error("No successful workflow run found");
 
           const artRes = await fetch(run.artifacts_url, { headers: hdrs });
           if (!artRes.ok) throw new Error(`GitHub artifacts API HTTP ${artRes.status}`);
-          const artJson = await artRes.json();
+          const artJson = (await artRes.json()) as { artifacts?: Array<{ name: string; archive_download_url: string }> };
           const art = artJson.artifacts?.[0];
           if (!art) throw new Error(`No artifact found for run #${run.run_number}`);
 
@@ -229,7 +241,7 @@ export function initOryxPanel() {
 
         await flashBufferWithProgress(binBuf, label);
       } catch (err) {
-        oryxBuildStatus.textContent = "CI DFU ERROR: " + err.message;
+        oryxBuildStatus.textContent = "CI DFU ERROR: " + (err instanceof Error ? err.message : String(err));
       } finally {
         btnFetchAndFlashDfu.disabled = !isWebUsbSupported();
       }
@@ -250,7 +262,7 @@ export function initOryxPanel() {
       try {
         await flashBufferWithProgress(await file.arrayBuffer(), file.name);
       } catch (err) {
-        oryxBuildStatus.textContent = "DFU ERROR: " + err.message;
+        oryxBuildStatus.textContent = "DFU ERROR: " + (err instanceof Error ? err.message : String(err));
       } finally {
         btnFlashDfuFile.disabled = !isWebUsbSupported();
       }
@@ -259,8 +271,10 @@ export function initOryxPanel() {
 
   return {
     onActivate() {
-      if (!oryxIframe.src) oryxIframe.src = oryxIframe.dataset.src;
-      refreshOryxRuns();
+      if (!oryxIframe.src && oryxIframe.dataset.src) {
+        oryxIframe.src = oryxIframe.dataset.src;
+      }
+      void refreshOryxRuns();
     },
   };
 }

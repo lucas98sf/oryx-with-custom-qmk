@@ -8,7 +8,7 @@ $distDir = Join-Path $PSScriptRoot "dist"
 $serveRoot = if (Test-Path -LiteralPath (Join-Path $distDir "index.html")) { $distDir } else { $PSScriptRoot }
 $htmlPath = Join-Path $serveRoot "index.html"
 if (-not (Test-Path -LiteralPath $htmlPath)) {
-    throw "Missing index.html at $htmlPath (run 'npm run build' inside jukebox/)"
+    throw "Missing index.html at $htmlPath (run 'bun run build' inside jukebox/)"
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot

@@ -5,10 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 8765",
+    "typecheck": "tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview --port 8765"
   },
+  "dependencies": {
+    "effect": "^4.2.2"
+  },
   "devDependencies": {
+    "typescript": "^7.1.2",
     "vite": "^6.0.0"
   }
 }

@@ -51,21 +51,21 @@
   ];
 
   // --- Utilities ---
-  function midiToFreq(midi) {
+  function midiToFreq(midi: number) {
     return 440.0 * Math.pow(2, (midi - 69) / 12);
   }
 
-  function freqToMidi(freq) {
+  function freqToMidi(freq: number) {
     return Math.round(69 + 12 * Math.log2(freq / 440.0));
   }
 
-  function midiToDisplayName(midi) {
+  function midiToDisplayName(midi: number) {
     const clamped = Math.max(0, Math.min(127, Math.round(midi)));
     const oct = Math.floor(clamped / 12) - 1;
     return DISPLAY_PITCH_NAMES[clamped % 12] + oct;
   }
 
-  function midiToQmkMacro(midi) {
+  function midiToQmkMacro(midi: number) {
     let n = Math.round(midi);
     while (n < 12) n += 12;
     while (n > 119) n -= 12;
@@ -73,18 +73,18 @@
     return "_" + QMK_PITCH_NAMES[n % 12] + oct;
   }
 
-  function formatTime(ms) {
+  function formatTime(ms: number) {
     const totalSec = Math.max(0, ms / 1000);
     const min = Math.floor(totalSec / 60);
     const sec = (totalSec % 60).toFixed(1).padStart(4, "0");
     return `${min}:${sec}`;
   }
 
-  function slotKeyLabel(slotIdx) {
+  function slotKeyLabel(slotIdx: number) {
     return slotIdx === 9 ? "0" : String(slotIdx + 1);
   }
 
-  function writeVarLen(v) {
+  function writeVarLen(v: number) {
     let val = Math.max(0, Math.round(v));
     const out = [val & 0x7F];
     while ((val >>>= 7) > 0) out.unshift((val & 0x7F) | 0x80);
@@ -92,10 +92,10 @@
   }
 
   // --- Standard MIDI File (.mid) Encoder ---
-  function encodeNotesToSmfBuffer(noteList, bpm = 120, trackTitle = "Transcribed Audio", program = 80) {
+  function encodeNotesToSmfBuffer(noteList: any[], bpm = 120, trackTitle = "Transcribed Audio", program = 80) {
     const tpq = 480;
-    const secToTick = (sec) => Math.max(0, Math.round((sec * bpm * tpq) / 60));
-    const midiEvents = [];
+    const secToTick = (sec: number) => Math.max(0, Math.round((sec * bpm * tpq) / 60));
+    const midiEvents: any[] = [];
 
     for (const n of noteList) {
       const m = Math.max(12, Math.min(119, Math.round(n.midi)));
@@ -137,12 +137,12 @@
   }
 
   // --- Pure-JS Standard MIDI File (.mid) Binary Parser ---
-  function parseMidiFile(arrayBuffer) {
+  function parseMidiFile(arrayBuffer: ArrayBuffer) {
     const bytes = new Uint8Array(arrayBuffer);
     const view = new DataView(arrayBuffer);
     let pos = 0;
 
-    function readAscii(len) {
+    function readAscii(len: number) {
       let s = "";
       for (let i = 0; i < len && pos + i < bytes.length; i++) {
         s += String.fromCharCode(bytes[pos + i]);
@@ -151,7 +151,7 @@
       return s;
     }
 
-    function readVarLen(endPos) {
+    function readVarLen(endPos: number) {
       let value = 0;
       let count = 0;
       while (pos < endPos && count < 4) {
@@ -182,7 +182,7 @@
     }
 
     const tempoChanges = [{ tick: 0, usPerBeat: 500000 }];
-    const rawTracks = [];
+    const rawTracks: any[] = [];
 
     for (let t = 0; t < numTracks && pos + 8 <= bytes.length; t++) {
       const chunkId = readAscii(4);
@@ -312,7 +312,7 @@
     }
 
     tempoChanges.sort((a, b) => a.tick - b.tick);
-    const tempoSegments = [];
+    const tempoSegments: Array<{ tick: number; baseMs: number; usPerBeat: number }> = [];
     let accMs = 0, lastTick = 0, curUsPerBeat = 500000;
     for (const tc of tempoChanges) {
       if (tc.tick > lastTick) {
@@ -328,7 +328,7 @@
     }
     if (!tempoSegments.length) tempoSegments.push({ tick: 0, baseMs: 0, usPerBeat: 500000 });
 
-    function tickToMs(tick) {
+    function tickToMs(tick: number) {
       let seg = tempoSegments[0];
       for (let i = 1; i < tempoSegments.length; i++) {
         if (tempoSegments[i].tick <= tick) seg = tempoSegments[i];
@@ -339,7 +339,7 @@
 
     let totalDurationMs = 0;
     for (const tr of rawTracks) {
-      tr.notes.sort((a, b) => a.startTick - b.startTick || b.midi - a.midi);
+      tr.notes.sort((a: any, b: any) => a.startTick - b.startTick || b.midi - a.midi);
       let minPitch = 127, maxPitch = 0, pitchSum = 0, overlapCount = 0, maxEndSoFar = -1;
       for (const n of tr.notes) {
         n.startMs = tickToMs(n.startTick);
@@ -374,10 +374,10 @@
   }
 
   // --- Audio (.mp3 / .wav / .ogg) -> MIDI Engines ---
-  let basicPitchModulePromise = null;
-  let basicPitchInstancePromise = null;
+  let basicPitchModulePromise: Promise<any> | null = null;
+  let basicPitchInstancePromise: Promise<any> | null = null;
 
-  async function loadBasicPitchLibrary() {
+  async function loadBasicPitchLibrary(): Promise<{ mod: any; instance: any }> {
     if (!basicPitchModulePromise) {
       basicPitchModulePromise = import("https://esm.sh/@spotify/basic-pitch@1.0.1")
         .catch(() => import("https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1/+esm"));
@@ -391,7 +391,7 @@
     return { mod, instance };
   }
 
-  async function renderMono22050Slice(decodedAudioBuffer, startSec, durSec, useMelodyBandpass) {
+  async function renderMono22050Slice(decodedAudioBuffer: AudioBuffer, startSec: number, durSec: number, useMelodyBandpass: boolean) {
     const targetRate = 22050;
     const clampedStart = Math.max(0, Math.min(decodedAudioBuffer.duration - 0.2, startSec));
     const clampedDur = Math.max(0.5, Math.min(decodedAudioBuffer.duration - clampedStart, durSec));
@@ -423,7 +423,7 @@
     return await offline.startRendering();
   }
 
-  function runYinPitchFrames(monoBuffer) {
+  function runYinPitchFrames(monoBuffer: AudioBuffer) {
     const samples = monoBuffer.getChannelData(0);
     const sr = monoBuffer.sampleRate;
     const windowSize = 1024;
@@ -493,11 +493,11 @@
     return { hopSec: hop / sr, frames };
   }
 
-  function yinFramesToNotes(yinData, clarityThreshold, onsetSensitivity, minNoteMs) {
+  function yinFramesToNotes(yinData: any, clarityThreshold: number, onsetSensitivity: number, minNoteMs: number) {
     const { hopSec, frames } = yinData;
     if (!frames.length) return [];
 
-    const smoothed = frames.map((f, i) => {
+    const smoothed = frames.map((f: any, i: number) => {
       if (f.midi < 0 || f.clarity < clarityThreshold) return -1;
       const p0 = frames[i - 1]?.clarity >= clarityThreshold ? frames[i - 1].midi : f.midi;
       const p1 = f.midi;
@@ -532,10 +532,10 @@
   }
 
   // --- Monophonic Melody Extractor + Cropper ---
-  function buildFullMonophonicTimeline(midiData, selectedTrackIndices, opts) {
+  function buildFullMonophonicTimeline(midiData: any, selectedTrackIndices: Set<number>, opts: any) {
     const { includeDrums, polyMode, manualOctave, autoOctave, speedMult, repeatGapMs } = opts;
 
-    const pool = [];
+    const pool: any[] = [];
     for (const idx of selectedTrackIndices) {
       const tr = midiData.tracks[idx];
       if (!tr || (tr.isDrums && !includeDrums)) continue;
@@ -563,9 +563,9 @@
     }
     const totalOctShift = manualOctave + autoShift;
 
-    let monoNotes = [];
+    let monoNotes: any[] = [];
     if (polyMode === "topOnset") {
-      const active = [];
+      const active: any[] = [];
       for (const n of pool) {
         for (let i = active.length - 1; i >= 0; i--) {
           if (active[i].endMs <= n.startMs + 1) active.splice(i, 1);
@@ -581,14 +581,14 @@
       }
       monoNotes = monoNotes.filter((n) => n.endMs - n.startMs >= 8);
     } else {
-      const boundaries = new Set();
+      const boundaries = new Set<number>();
       for (const n of pool) {
         boundaries.add(Math.round(n.startMs * 10) / 10);
         boundaries.add(Math.round(n.endMs * 10) / 10);
       }
       const times = [...boundaries].sort((a, b) => a - b);
       let pIdx = 0;
-      const active = [];
+      const active: any[] = [];
 
       for (let i = 0; i < times.length - 1; i++) {
         const t0 = times[i], t1 = times[i + 1];
@@ -631,7 +631,7 @@
       }
     }
 
-    const events = [];
+    const events: any[] = [];
     let cursorMs = 0;
     if (monoNotes.length > 0 && monoNotes[0].startMs > 0) {
       const leadTrim = monoNotes[0].startMs;
@@ -666,8 +666,8 @@
     return { events, totalMs, effectiveOctaveShift: totalOctShift, baseBpm: scaledBpm };
   }
 
-  function cropTimelineEvents(fullEvents, cropStartMs, cropEndMs) {
-    const sliced = [];
+  function cropTimelineEvents(fullEvents: any[], cropStartMs: number, cropEndMs: number) {
+    const sliced: any[] = [];
     for (const ev of fullEvents) {
       const s = Math.max(cropStartMs, ev.startMs);
       const e = Math.min(cropEndMs, ev.startMs + ev.durationMs);
@@ -693,10 +693,10 @@
     return { events: sliced, durationMs };
   }
 
-  function timelineToQmkNotes(events, bpm, maxNotes) {
+  function timelineToQmkNotes(events: any[], bpm: number, maxNotes: number) {
     const clampedBpm = Math.max(20, Math.min(255, bpm || 120));
     const msPerUnit = 60000 / (clampedBpm * 64);
-    const out = [];
+    const out: any[] = [];
     let truncated = false;
     for (const ev of events) {
       if (out.length >= maxNotes) {
@@ -718,11 +718,11 @@
     return { bpm: clampedBpm, notes: out, truncated };
   }
 
-  function countQmkEntries(events, bpm) {
+  function countQmkEntries(events: any[], bpm: number) {
     return timelineToQmkNotes(events, bpm, 100000).notes.length;
   }
 
-  function findEndMsForMaxQmkNotes(fullEvents, cropStartMs, bpm, targetMaxEntries) {
+  function findEndMsForMaxQmkNotes(fullEvents: any[], cropStartMs: number, bpm: number, targetMaxEntries: number) {
     const msPerUnit = 60000 / (Math.max(20, Math.min(255, bpm || 120)) * 64);
     let qmkCount = 0;
     let prevRest = false;
@@ -753,7 +753,7 @@
     return Math.max(cropStartMs + 0.1 * 1000, lastEndMs + Math.min(50, msPerUnit));
   }
 
-  function generateQmkCCode(qmkData, rawName) {
+  function generateQmkCCode(qmkData: any, rawName: string) {
     const ident = (rawName || "custom_midi_song").replace(/[^a-zA-Z0-9_]/g, "_").replace(/^[0-9]/, "_$&") || "custom_midi_song";
     if (qmkData.notes.length === 0) return "// No notes selected.";
     const lines = [
@@ -761,8 +761,8 @@
       `// Durations use QMK 1/64-beat units (64 = 1 beat at ${qmkData.bpm} BPM).`,
       `float ${ident}[][2] = SONG(`
     ];
-    let row = [];
-    qmkData.notes.forEach((n, idx) => {
+    let row: string[] = [];
+    qmkData.notes.forEach((n: any, idx: number) => {
       const comma = idx < qmkData.notes.length - 1 ? "," : "";
       row.push(`M__NOTE(${n.macro}, ${n.units})${comma}`);
       if (row.length === 4 || idx === qmkData.notes.length - 1) {
@@ -799,50 +799,58 @@
   }
 
   // --- UI & Playback State ---
-  let currentMidi = null;
-  let selectedTracks = new Set();
-  let fullTimeline = { events: [], totalMs: 0, effectiveOctaveShift: 0, baseBpm: 120 };
-  let croppedTimeline = { events: [], durationMs: 0 };
-  let currentQmk = { bpm: 120, notes: [], truncated: false };
-  let slotQmk = { bpm: 120, notes: [], truncated: false };
+  let currentMidi: any = null;
+  let selectedTracks = new Set<number>();
+  let fullTimeline: { events: any[]; totalMs: number; effectiveOctaveShift: number; baseBpm: number } = { events: [], totalMs: 0, effectiveOctaveShift: 0, baseBpm: 120 };
+  let croppedTimeline: { events: any[]; durationMs: number } = { events: [], durationMs: 0 };
+  let currentQmk: { bpm: number; notes: any[]; truncated: boolean } = { bpm: 120, notes: [], truncated: false };
+  let slotQmk: { bpm: number; notes: any[]; truncated: boolean } = { bpm: 120, notes: [], truncated: false };
   let totalCroppedQmkEntries = 0;
 
   let cropStartMs = 0;
   let cropEndMs = 0;
   let lastPlayheadFullMs = 0;
-  let dragMode = null; // "start" | "end" | null
-  let swapSourceSlot = null;
-  let dragSourceSlot = null;
+  let dragMode: "start" | "end" | null = null;
+  let swapSourceSlot: number | null = null;
+  let dragSourceSlot: number | null = null;
 
   // Audio -> MIDI state
-  let loadedAudioBuffer = null;
+  let loadedAudioBuffer: AudioBuffer | null = null;
   let loadedAudioBaseName = "transcribed_audio";
-  let auditionSource = null;
-  let cachedBasicPitch = null;
-  let cachedYin = null;
-  let lastTranscribedSmf = null;
+  let auditionSource: AudioBufferSourceNode | null = null;
+  let cachedBasicPitch: any = null;
+  let cachedYin: any = null;
+  let lastTranscribedSmf: ArrayBuffer | null = null;
 
   // WebHID & Persistent Slots state
-  let hidDevice = null;
+  let hidDevice: HIDDevice | null = null;
   let firmwareProtocolVer = 0;
   let activeSlotCount = MAX_SLOTS_UI;
   let slotMaxNotes = SLOT_MAX_NOTES_DEFAULT;
   let slotsState = Array.from({ length: MAX_SLOTS_UI }, (_, i) => ({
     index: i, valid: false, noteCount: 0, bpm: 120, loop: false, title: ""
   }));
-  let pingRetryTimer = null;
-  let pingTimeoutTimer = null;
-  let pendingSlotRead = null;
-  let pendingSlotSaveAck = null;
-  let pendingSlotInfo = null;
+  let pingRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let pingTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSlotRead: { slotIdx: number; startIdx: number; resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let pendingSlotSaveAck: { slotIdx: number; resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let pendingSlotInfo: { slotIdx: number; resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   let slotRefreshGen = 0;
   let slotsBusy = false;
 
-  let audioCtx = null;
-  let activeOsc = null;
-  let activeGain = null;
+  let audioCtx: AudioContext | null = null;
+  let activeOsc: OscillatorNode | null = null;
+  let activeGain: GainNode | null = null;
 
-  let playbackState = {
+  let playbackState: {
+    active: boolean;
+    mode: string;
+    startTimePerf: number;
+    offsetMs: number;
+    eventIdx: number;
+    timerId: ReturnType<typeof setTimeout> | null;
+    rafId: number | null;
+  } = {
     active: false,
     mode: "idle",
     startTimePerf: 0,
@@ -853,7 +861,7 @@
   };
 
   // --- DOM References ---
-  const el = (id) => document.getElementById(id);
+  const el = (id: string): any => document.getElementById(id);
   const envBanner = el("envBanner");
   const hidStatus = el("hidStatus");
   const btnConnect = el("btnConnect");
@@ -1041,7 +1049,7 @@
     renderSlotsGrid();
   });
 
-  slotsGrid.addEventListener("click", async (e) => {
+  slotsGrid.addEventListener("click", async (e: any) => {
     const btn = e.target.closest("button[data-action]");
     if (!btn) return;
     const slotIdx = parseInt(btn.dataset.slot, 10);
@@ -1065,7 +1073,7 @@
     }
   });
 
-  slotsGrid.addEventListener("dragstart", (e) => {
+  slotsGrid.addEventListener("dragstart", (e: any) => {
     const card = e.target.closest(".slot-card[data-slot]");
     if (!card || firmwareProtocolVer < 4 || slotsBusy) return;
     dragSourceSlot = parseInt(card.dataset.slot, 10);
@@ -1073,7 +1081,7 @@
     e.dataTransfer.setData("text/plain", String(dragSourceSlot));
   });
 
-  slotsGrid.addEventListener("dragover", (e) => {
+  slotsGrid.addEventListener("dragover", (e: any) => {
     if (dragSourceSlot === null) return;
     const card = e.target.closest(".slot-card[data-slot]");
     if (!card) return;
@@ -1085,12 +1093,12 @@
     }
   });
 
-  slotsGrid.addEventListener("dragleave", (e) => {
+  slotsGrid.addEventListener("dragleave", (e: any) => {
     const card = e.target.closest(".slot-card[data-slot]");
     if (card) card.classList.remove("drag-target");
   });
 
-  slotsGrid.addEventListener("drop", async (e) => {
+  slotsGrid.addEventListener("drop", async (e: any) => {
     const card = e.target.closest(".slot-card[data-slot]");
     if (card) card.classList.remove("drag-target");
     if (dragSourceSlot === null || !card) return;
@@ -1105,11 +1113,11 @@
 
   slotsGrid.addEventListener("dragend", () => {
     dragSourceSlot = null;
-    slotsGrid.querySelectorAll(".drag-target").forEach((c) => c.classList.remove("drag-target"));
+    slotsGrid.querySelectorAll(".drag-target").forEach((c: Element) => c.classList.remove("drag-target"));
   });
 
   // --- WebHID Transport ---
-  function makePacket(cmd, payload = []) {
+  function makePacket(cmd: number, payload: number[] = []) {
     const pkt = new Uint8Array(RAW_EPSIZE);
     pkt[0] = MAGIC_0;
     pkt[1] = MAGIC_1;
@@ -1120,7 +1128,7 @@
     return pkt;
   }
 
-  async function sendHidPacket(cmd, payload = []) {
+  async function sendHidPacket(cmd: number, payload: number[] = []) {
     if (!hidDevice || !hidDevice.opened) return false;
     try {
       await hidDevice.sendReport(0, makePacket(cmd, payload));
@@ -1132,11 +1140,11 @@
     }
   }
 
-  async function querySlotInfo(slotIdx, timeoutMs = 600) {
+  async function querySlotInfo(slotIdx: number, timeoutMs = 600) {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (!hidDevice || !hidDevice.opened) return false;
       try {
-        const replyPromise = new Promise((resolve, reject) => {
+        const replyPromise = new Promise<void>((resolve, reject) => {
           if (pendingSlotInfo) {
             const old = pendingSlotInfo;
             pendingSlotInfo = null;
@@ -1206,7 +1214,7 @@
     }
   }
 
-  function startPingWatchdog(dev) {
+  function startPingWatchdog(dev: HIDDevice) {
     clearPingTimers();
     pingRetryTimer = setTimeout(() => {
       if (hidDevice === dev && dev.opened && firmwareProtocolVer === 0) {
@@ -1223,7 +1231,7 @@
     }, 2600);
   }
 
-  function setHidConnected(dev, infoText, badgeClass = "ok") {
+  function setHidConnected(dev: HIDDevice | null, infoText = "", badgeClass = "ok") {
     hidDevice = dev;
     if (dev && dev.opened) {
       hidStatus.textContent = infoText || `Connected: ${dev.productName || "Moonlander"}`;
@@ -1242,10 +1250,10 @@
     updateButtons();
   }
 
-  async function attachHidDevice(dev) {
+  async function attachHidDevice(dev: HIDDevice) {
     if (!dev.opened) await dev.open();
     firmwareProtocolVer = 0;
-    dev.oninputreport = (ev) => {
+    dev.oninputreport = (ev: HIDInputReportEvent) => {
       const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
       if (data.length < 4 || data[0] !== MAGIC_0 || data[1] !== MAGIC_1) return;
 
@@ -1344,7 +1352,7 @@
   }
 
   btnConnect.addEventListener("click", async () => {
-    if (!("hid" in navigator)) return;
+    if (!navigator.hid) return;
     try {
       if (hidDevice && hidDevice.opened && firmwareProtocolVer > 0) {
         await sendHidPacket(CMD_PING);
@@ -1361,12 +1369,12 @@
         ]
       });
       if (devices && devices.length > 0) await attachHidDevice(devices[0]);
-    } catch (err) {
-      modeReadout.textContent = `WebHID error: ${err.message}`;
+    } catch (err: any) {
+      modeReadout.textContent = `WebHID error: ${err?.message || err}`;
     }
   });
 
-  if ("hid" in navigator) {
+  if (navigator.hid) {
     navigator.hid.getDevices().then((devs) => {
       const match = devs.find((d) => d.collections?.some((c) => c.usagePage === RAW_USAGE_PAGE && c.usage === RAW_USAGE_ID));
       if (match) attachHidDevice(match).catch((err) => console.warn("WebHID auto-connect failed:", err));
@@ -1379,10 +1387,10 @@
   // --- WebAudio ---
   function ensureAudioCtx() {
     if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
+      const AC = window.AudioContext || (window as any).webkitAudioContext;
       audioCtx = new AC();
     }
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (audioCtx!.state === "suspended") void audioCtx!.resume();
   }
 
   function stopAuditionClip() {
@@ -1404,12 +1412,12 @@
     }
   }
 
-  function playPcTone(freqHz, durationMs) {
+  function playPcTone(freqHz: number, durationMs: number) {
     stopPcTone();
     if (!freqHz || freqHz <= 0) return;
     ensureAudioCtx();
     const vol = parseFloat(rngVolume.value) || 0.12;
-    if (vol <= 0) return;
+    if (vol <= 0 || !audioCtx) return;
 
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
@@ -1447,7 +1455,7 @@
     drawPianoRoll(0);
   }
 
-  function startRealtimePlayback(mode, startOffsetInCropMs = 0) {
+  function startRealtimePlayback(mode: string, startOffsetInCropMs = 0) {
     stopPlayback(mode === "usbStream");
     const evs = croppedTimeline.events;
     if (!evs.length) return;
@@ -1520,7 +1528,7 @@
     renderTick();
   }
 
-  async function uploadNotesToRamBuffer(notes) {
+  async function uploadNotesToRamBuffer(notes: any[]) {
     await sendHidPacket(CMD_BUF_CLEAR);
     await new Promise((r) => setTimeout(r, 15));
     for (let i = 0; i < notes.length; i += 7) {
@@ -1554,7 +1562,7 @@
     modeReadout.textContent = "Playing cropped melody from Moonlander RAM.";
   }
 
-  async function saveCurrentSongToSlot(slotIdx) {
+  async function saveCurrentSongToSlot(slotIdx: number) {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy || !slotQmk.notes.length) return;
     await stopPlayback(true);
     const notes = slotQmk.notes.slice(0, slotMaxNotes);
@@ -1578,7 +1586,7 @@
     ]);
   }
 
-  async function swapSlots(slotA, slotB) {
+  async function swapSlots(slotA: number, slotB: number) {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 4 || slotsBusy) return;
     if (slotA === slotB || slotA < 0 || slotB < 0 || slotA >= activeSlotCount || slotB >= activeSlotCount) return;
     await stopPlayback(false);
@@ -1586,7 +1594,7 @@
     await sendHidPacket(CMD_SLOT_SWAP, [slotA & 0xFF, slotB & 0xFF]);
   }
 
-  async function playSavedSlot(slotIdx) {
+  async function playSavedSlot(slotIdx: number) {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
     await stopPlayback(false);
     await sendHidPacket(CMD_SLOT_PLAY, [slotIdx & 0xFF]);
@@ -1600,14 +1608,14 @@
     modeReadout.textContent = `Playing saved Slot ${slotIdx + 1} (same as pressing MO(1) + ${keyLbl} on keyboard).`;
   }
 
-  async function clearSavedSlot(slotIdx) {
+  async function clearSavedSlot(slotIdx: number) {
     if (!hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
     await stopPlayback(false);
     modeReadout.textContent = `Clearing Slot ${slotIdx + 1}...`;
     await sendHidPacket(CMD_SLOT_CLEAR, [slotIdx & 0xFF]);
   }
 
-  async function readSlotChunk(slotIdx, startIdx, timeoutMs = 1500) {
+  async function readSlotChunk(slotIdx: number, startIdx: number, timeoutMs = 1500): Promise<any> {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const replyPromise = new Promise((resolve, reject) => {
@@ -1638,7 +1646,7 @@
     throw new Error(`Failed reading Slot ${slotIdx + 1}`);
   }
 
-  function waitForSlotSaveAck(slotIdx, timeoutMs = 4000) {
+  function waitForSlotSaveAck(slotIdx: number, timeoutMs = 4000): Promise<any> {
     return new Promise((resolve, reject) => {
       clearPendingHidOps("Superseded HID save");
       const timer = setTimeout(() => {
@@ -1706,15 +1714,15 @@
       a.click();
       URL.revokeObjectURL(url);
       modeReadout.textContent = `Exported ${exported.length} slot(s) (${totalNotes} notes total) to moonlander-jukebox-slots-${stamp}.json.`;
-    } catch (err) {
-      modeReadout.textContent = `Export failed: ${err.message}`;
+    } catch (err: any) {
+      modeReadout.textContent = `Export failed: ${err?.message || err}`;
     } finally {
       slotsBusy = false;
       updateButtons();
     }
   }
 
-  async function importSlotsFromJson(file) {
+  async function importSlotsFromJson(file: File) {
     if (!file || !hidDevice || !hidDevice.opened || firmwareProtocolVer < 2 || slotsBusy) return;
     let parsed;
     try {
@@ -1802,8 +1810,8 @@
       modeReadout.textContent = failed.length
         ? `Restored ${okCount}/${toWrite.length} slot(s); Flash write failed on slot(s): ${failed.join(", ")}.`
         : `Restored ${okCount} slot(s) to Moonlander Flash!${truncatedCount ? ` (${truncatedCount} trimmed to ${slotMaxNotes} notes)` : ""}`;
-    } catch (err) {
-      modeReadout.textContent = `Import failed: ${err.message}`;
+    } catch (err: any) {
+      modeReadout.textContent = `Import failed: ${err?.message || err}`;
       await refreshAllSlotsInfo();
     } finally {
       slotsBusy = false;
@@ -1894,13 +1902,13 @@
     }
   }
 
-  function pointerToFullMs(clientX) {
+  function pointerToFullMs(clientX: number) {
     const rect = canvas.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     return ratio * fullTimeline.totalMs;
   }
 
-  canvas.addEventListener("pointerdown", (ev) => {
+  canvas.addEventListener("pointerdown", (ev: PointerEvent) => {
     if (!fullTimeline.events.length) return;
     const rect = canvas.getBoundingClientRect();
     const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
@@ -1931,7 +1939,7 @@
     }
   });
 
-  canvas.addEventListener("pointermove", (ev) => {
+  canvas.addEventListener("pointermove", (ev: PointerEvent) => {
     if (!fullTimeline.events.length) return;
     if (dragMode) {
       const ms = pointerToFullMs(ev.clientX);
@@ -1947,7 +1955,7 @@
     canvas.style.cursor = (Math.abs(px - xStart) <= 14 || Math.abs(px - xEnd) <= 14) ? "ew-resize" : "crosshair";
   });
 
-  canvas.addEventListener("pointerup", (ev) => {
+  canvas.addEventListener("pointerup", (ev: PointerEvent) => {
     if (dragMode) {
       dragMode = null;
       try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
@@ -1955,7 +1963,7 @@
   });
 
   // --- Crop State Synchronization ---
-  function setCropBoundsMs(startMs, endMs) {
+  function setCropBoundsMs(startMs: number, endMs: number) {
     const totalMs = Math.max(100, fullTimeline.totalMs);
     cropStartMs = Math.max(0, Math.min(totalMs - 100, startMs));
     cropEndMs = Math.max(cropStartMs + 100, Math.min(totalMs, endMs));
@@ -2061,7 +2069,7 @@
       return;
     }
 
-    currentMidi.tracks.forEach((tr, idx) => {
+    currentMidi.tracks.forEach((tr: any, idx: number) => {
       const div = document.createElement("div");
       div.className = "track-item" + (selectedTracks.has(idx) ? " selected" : "");
       const rangeStr = `${midiToDisplayName(tr.minPitch)}â€“${midiToDisplayName(tr.maxPitch)}`;
@@ -2074,7 +2082,7 @@
         </div>
         <input type="checkbox" ${selectedTracks.has(idx) ? "checked" : ""} />
       `;
-      div.addEventListener("click", (e) => {
+      div.addEventListener("click", (e: any) => {
         if (e.target.tagName !== "INPUT") {
           if (selectedTracks.has(idx)) selectedTracks.delete(idx);
           else selectedTracks.add(idx);
@@ -2089,7 +2097,7 @@
     });
   }
 
-  function loadMidiBuffer(buffer, filename, keepAudioPanel = false) {
+  function loadMidiBuffer(buffer: ArrayBuffer, filename: string, keepAudioPanel = false) {
     stopPlayback(false);
     if (!keepAudioPanel) {
       audioBox.style.display = "none";
@@ -2097,14 +2105,14 @@
     }
     try {
       currentMidi = parseMidiFile(buffer);
-    } catch (err) {
-      fileSummary.textContent = `Failed to parse MIDI: ${err.message}`;
+    } catch (err: any) {
+      fileSummary.textContent = `Failed to parse MIDI: ${err?.message || err}`;
       return;
     }
 
     selectedTracks.clear();
     let bestIdx = 0, bestScore = -Infinity;
-    currentMidi.tracks.forEach((tr, idx) => {
+    currentMidi.tracks.forEach((tr: any, idx: number) => {
       if (tr.melodyScore > bestScore) { bestScore = tr.melodyScore; bestIdx = idx; }
     });
     if (currentMidi.tracks.length > 0) selectedTracks.add(bestIdx);
@@ -2141,7 +2149,7 @@
     const onsetThresh = parseFloat(rngOnset.value) || 0.45;
     const frameThresh = parseFloat(rngFrame.value) || 0.30;
     const minNoteMs = parseInt(rngMinNote.value, 10) || 70;
-    let extractedNotes = [];
+    let extractedNotes: any[] = [];
 
     if (engine === "basicPitch" && cachedBasicPitch) {
       const { mod, frames, onsets, contours } = cachedBasicPitch;
@@ -2149,7 +2157,7 @@
       const poly = mod.outputToNotesPoly(frames, onsets, onsetThresh, frameThresh, minFrames);
       const withBends = mod.addPitchBendsToNoteEvents ? mod.addPitchBendsToNoteEvents(contours, poly) : poly;
       const timed = mod.noteFramesToTime(withBends);
-      extractedNotes = timed.map((n) => ({
+      extractedNotes = timed.map((n: any) => ({
         startSec: n.startTimeSeconds,
         durationSec: n.durationSeconds,
         midi: n.pitchMidi,
@@ -2195,16 +2203,16 @@
         audioStatus.textContent = "Loading Spotify Basic Pitch neural model (~1 MB from CDN)...";
         try {
           const { mod, instance } = await loadBasicPitchLibrary();
-          const frames = [], onsets = [], contours = [];
+          const frames: any[] = [], onsets: any[] = [], contours: any[] = [];
           audioStatus.textContent = "Running Basic Pitch neural transcription in browser...";
           await instance.evaluateModel(
             mono22k,
-            (f, o, c) => {
+            (f: any, o: any, c: any) => {
               frames.push(...f);
               onsets.push(...o);
               contours.push(...c);
             },
-            (pct) => {
+            (pct: number) => {
               const p = Math.max(5, Math.min(100, Math.round(pct * 100)));
               audioProgressBar.style.width = `${p}%`;
               audioStatus.textContent = `Transcribing with Spotify Basic Pitch: ${p}%...`;
@@ -2213,11 +2221,11 @@
           cachedBasicPitch = { key: sliceKey, mod, frames, onsets, contours };
           audioProgressWrap.style.display = "none";
           applyCachedTranscriptionToMidi();
-        } catch (cdnErr) {
+        } catch (cdnErr: any) {
           console.warn("Basic Pitch CDN/WebGL error, falling back to offline YIN DSP:", cdnErr);
           audioProgressWrap.style.display = "none";
           selAudioEngine.value = "yin";
-          audioStatus.textContent = `Basic Pitch unavailable (${cdnErr.message}); falling back to Offline YIN Pitch Tracker...`;
+          audioStatus.textContent = `Basic Pitch unavailable (${cdnErr?.message || cdnErr}); falling back to Offline YIN Pitch Tracker...`;
           cachedYin = { key: sliceKey, data: runYinPitchFrames(mono22k) };
           applyCachedTranscriptionToMidi();
         }
@@ -2227,23 +2235,23 @@
         cachedYin = { key: sliceKey, data: runYinPitchFrames(mono22k) };
         applyCachedTranscriptionToMidi();
       }
-    } catch (err) {
+    } catch (err: any) {
       audioProgressWrap.style.display = "none";
-      audioStatus.textContent = `Transcription error: ${err.message}`;
+      audioStatus.textContent = `Transcription error: ${err?.message || err}`;
     } finally {
       btnTranscribe.disabled = false;
     }
   }
 
-  async function loadAudioFileBuffer(arrayBuffer, filename) {
+  async function loadAudioFileBuffer(arrayBuffer: ArrayBuffer, filename: string) {
     stopPlayback(false);
     ensureAudioCtx();
     fileSummary.textContent = `Decoding audio "${filename}"...`;
     try {
       const copyBuf = arrayBuffer.slice(0);
-      loadedAudioBuffer = await audioCtx.decodeAudioData(copyBuf);
-    } catch (err) {
-      fileSummary.textContent = `Could not decode audio file "${filename}": ${err.message}`;
+      loadedAudioBuffer = await audioCtx!.decodeAudioData(copyBuf);
+    } catch (err: any) {
+      fileSummary.textContent = `Could not decode audio file "${filename}": ${err?.message || err}`;
       return;
     }
 
@@ -2267,7 +2275,7 @@
     await runAudioTranscription();
   }
 
-  async function handleDroppedOrPickedFile(file) {
+  async function handleDroppedOrPickedFile(file: File | null | undefined) {
     if (!file) return;
     const buf = await file.arrayBuffer();
     const header = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
@@ -2283,9 +2291,9 @@
 
   // --- Event Listeners ---
   dropzone.addEventListener("click", () => fileInput.click());
-  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+  dropzone.addEventListener("dragover", (e: DragEvent) => { e.preventDefault(); dropzone.classList.add("dragover"); });
   dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-  dropzone.addEventListener("drop", (e) => {
+  dropzone.addEventListener("drop", (e: DragEvent) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
     handleDroppedOrPickedFile(e.dataTransfer?.files?.[0]);
@@ -2304,9 +2312,9 @@
     const s = parseFloat(rngClipStart.value) || 0;
     const d = Math.min(loadedAudioBuffer.duration - s, parseFloat(rngClipDur.value) || 30);
     if (d <= 0) return;
-    const src = audioCtx.createBufferSource();
+    const src = audioCtx!.createBufferSource();
     src.buffer = loadedAudioBuffer;
-    src.connect(audioCtx.destination);
+    src.connect(audioCtx!.destination);
     src.onended = () => { if (auditionSource === src) stopAuditionClip(); };
     src.start(0, s, d);
     auditionSource = src;
@@ -2405,8 +2413,8 @@
   btnImportSlots.addEventListener("click", () => {
     if (!btnImportSlots.disabled) slotsImportInput.click();
   });
-  slotsImportInput.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
+  slotsImportInput.addEventListener("change", async (e: Event) => {
+    const file = (e.target as HTMLInputElement | null)?.files?.[0];
     slotsImportInput.value = "";
     if (file) await importSlotsFromJson(file);
   });
@@ -2429,8 +2437,9 @@
     URL.revokeObjectURL(url);
   });
 
-  window.addEventListener("keydown", (e) => {
-    if (e.code === "Space" && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target?.tagName || "")) {
+  window.addEventListener("keydown", (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName || "";
+    if (e.code === "Space" && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(tag)) {
       if (currentQmk.notes.length > 0) {
         e.preventDefault();
         if (playbackState.active) stopPlayback(true);
