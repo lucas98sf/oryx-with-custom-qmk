@@ -56,9 +56,33 @@ export function initOryxPanel(deps?: OryxPanelDeps): OryxPanelHandle {
   applyZoom(localStorage.getItem("ml_oryx_zoom") || defaultZoom);
   rngOryxZoom.addEventListener("input", () => applyZoom(rngOryxZoom.value));
 
+  let lastSeenRunNumber = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function getGhToken(): string {
+    return (txtGhToken?.value || localStorage.getItem("ml_gh_pat") || "").trim();
+  }
+
+  function getGhHeaders(): Record<string, string> {
+    const token = getGhToken();
+    const hdrs: Record<string, string> = { Accept: "application/vnd.github+json" };
+    if (token) hdrs.Authorization = `Bearer ${token}`;
+    return hdrs;
+  }
+
+  function stopRunPoll(): void {
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
   async function refreshRepoVersions(): Promise<void> {
     try {
-      const res = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits?sha=oryx&per_page=1");
+      const res = await fetch(
+        "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits?sha=oryx&per_page=1",
+        { headers: getGhHeaders() }
+      );
       if (res.ok) {
         const link = res.headers.get("Link") || "";
         const m = link.match(/page=(\d+)>;\s*rel="last"/);
@@ -72,45 +96,119 @@ export function initOryxPanel(deps?: OryxPanelDeps): OryxPanelHandle {
     }
   }
 
-  async function refreshOryxRuns(): Promise<void> {
+  async function refreshOryxRuns(): Promise<GitHubRun | null> {
     void refreshRepoVersions();
     oryxRunBadge.textContent = "CHECKING...";
     try {
-      const r = await fetch("https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?per_page=1");
+      const r = await fetch(
+        "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?per_page=1",
+        { headers: getGhHeaders() }
+      );
       if (!r.ok) throw new Error("HTTP " + r.status);
       const data = (await r.json()) as { workflow_runs?: GitHubRun[] };
       const run = data.workflow_runs?.[0];
       if (!run) {
         oryxRunBadge.textContent = "NO RUNS";
-        return;
+        return null;
       }
+      lastSeenRunNumber = Math.max(lastSeenRunNumber, run.run_number);
       const st = run.status === "completed" ? (run.conclusion || "done") : run.status;
       qmkRevBadge.textContent = `QMK: #${run.run_number}`;
       qmkRevBadge.className = "badge " + (st === "success" ? "ok" : "warn");
       oryxRunBadge.textContent = `BUILD: ${st.toUpperCase()}`;
       oryxRunBadge.className = "badge " + (st === "success" ? "ok" : (st === "failure" ? "warn" : ""));
       lnkOryxActions.href = run.html_url;
-      oryxBuildStatus.innerHTML = `RUN <code>#${run.run_number}</code> [${st.toUpperCase()}] — UPDATED ${new Date(run.updated_at).toLocaleString()}.`;
+      if (run.status === "completed" && run.conclusion === "success") {
+        oryxBuildStatus.innerHTML = `RUN <code>#${run.run_number}</code> [SUCCESS] — READY TO FLASH (2. FLASH KEYBOARD (DFU)).`;
+      } else {
+        oryxBuildStatus.innerHTML = `RUN <code>#${run.run_number}</code> [${st.toUpperCase()}] — UPDATED ${new Date(run.updated_at).toLocaleString()}.`;
+      }
+      return run;
     } catch {
       oryxRunBadge.textContent = "STATUS OFFLINE";
+      return null;
     }
+  }
+
+  function startRunPoll(previousRunNumber = 0): void {
+    stopRunPoll();
+    let attempts = 0;
+    const tick = async () => {
+      attempts++;
+      const run = await refreshOryxRuns();
+      const isNewRun = run !== null && run.run_number > previousRunNumber;
+      const isActive = run !== null && run.status !== "completed";
+      if ((isNewRun && !isActive) || (previousRunNumber === 0 && run !== null && !isActive && attempts > 2)) {
+        stopRunPoll();
+        return;
+      }
+      if (attempts < 40) {
+        pollTimer = setTimeout(() => void tick(), 8000);
+      } else {
+        stopRunPoll();
+      }
+    };
+    pollTimer = setTimeout(() => void tick(), 3000);
   }
 
   btnTriggerOryxBuild.addEventListener("click", async () => {
     btnTriggerOryxBuild.disabled = true;
     oryxBuildStatus.textContent = "DISPATCHING GITHUB ACTIONS WORKFLOW...";
     try {
-      const r = await fetch("/api/oryx/build", { method: "POST" });
-      if (r.ok) {
-        oryxBuildStatus.textContent = "WORKFLOW DISPATCHED VIA LOCAL GH CLI // REFRESHING...";
-        setTimeout(() => void refreshOryxRuns(), 2500);
-        btnTriggerOryxBuild.disabled = false;
+      if (!window.location.hostname.endsWith("github.io")) {
+        try {
+          const r = await fetch("/api/oryx/build", { method: "POST" });
+          if (r.ok) {
+            oryxBuildStatus.textContent = "WORKFLOW DISPATCHED VIA LOCAL GH CLI // WATCHING RUN STATUS...";
+            startRunPoll(lastSeenRunNumber);
+            btnTriggerOryxBuild.disabled = false;
+            return;
+          }
+        } catch {}
+      }
+
+      const token = getGhToken();
+      if (token) {
+        const prevRun = lastSeenRunNumber;
+        const r = await fetch(
+          "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/dispatches",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              ref: "main",
+              inputs: {
+                layout_id: "WAZaM",
+                layout_geometry: "moonlander/reva",
+              },
+            }),
+          }
+        );
+        if (r.ok) {
+          oryxBuildStatus.textContent = "WORKFLOW DISPATCHED VIA GITHUB API // WATCHING RUN STATUS...";
+          startRunPoll(prevRun);
+        } else {
+          let msg = "";
+          try {
+            const j = (await r.json()) as { message?: string };
+            msg = j.message || "";
+          } catch {
+            try { msg = await r.text(); } catch {}
+          }
+          oryxBuildStatus.textContent = `DISPATCH ERROR (HTTP ${r.status}): ${msg || "Check PAT has actions:write permission."}`;
+        }
         return;
       }
-    } catch {}
-    window.open("https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml", "_blank", "noopener");
-    oryxBuildStatus.textContent = "OPENED GITHUB ACTIONS PAGE (RUN jukebox\\jukebox.cmd LOCALLY FOR 1-CLICK DISPATCH).";
-    btnTriggerOryxBuild.disabled = false;
+
+      window.open("https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml", "_blank", "noopener");
+      oryxBuildStatus.textContent = "OPENED GITHUB ACTIONS PAGE — ADD A PAT (actions:write) UNDER ADVANCED OPTIONS FOR 1-CLICK DISPATCH.";
+    } finally {
+      btnTriggerOryxBuild.disabled = false;
+    }
   });
 
   btnRefreshOryxRuns.addEventListener("click", () => void refreshOryxRuns());
@@ -255,9 +353,9 @@ export function initOryxPanel(deps?: OryxPanelDeps): OryxPanelHandle {
     btnFetchAndFlashDfu.addEventListener("click", async () => {
       btnFetchAndFlashDfu.disabled = true;
       try {
-        const token = (txtGhToken?.value || localStorage.getItem("ml_gh_pat") || "").trim();
+        const token = getGhToken();
         if (window.location.hostname.endsWith("github.io") && !token) {
-          throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
+          throw new Error("Enter a GitHub PAT (actions:write) under Advanced Options to fetch & flash directly on GitHub Pages.");
         }
 
         const { device: dfuDevice, flashKb } = await acquireDfuDeviceWithAutoReboot();
@@ -265,21 +363,23 @@ export function initOryxPanel(deps?: OryxPanelDeps): OryxPanelHandle {
         oryxBuildStatus.textContent = "FETCHING LATEST CI FIRMWARE .BIN...";
         let binBuf: ArrayBuffer | null = null;
         let label = "firmware.bin";
-        try {
-          const localRes = await fetch("/api/oryx/latest-bin");
-          if (localRes.ok) {
-            binBuf = await localRes.arrayBuffer();
-            const fwName = localRes.headers.get("X-Firmware-Name") || "firmware.bin";
-            const runId = localRes.headers.get("X-Run-Id") || "";
-            label = `${fwName}${runId ? ` (run #${runId})` : ""}`;
-          }
-        } catch {}
+        if (!window.location.hostname.endsWith("github.io")) {
+          try {
+            const localRes = await fetch("/api/oryx/latest-bin");
+            if (localRes.ok) {
+              binBuf = await localRes.arrayBuffer();
+              const fwName = localRes.headers.get("X-Firmware-Name") || "firmware.bin";
+              const runId = localRes.headers.get("X-Run-Id") || "";
+              label = `${fwName}${runId ? ` (run #${runId})` : ""}`;
+            }
+          } catch {}
+        }
 
         if (!binBuf) {
           if (!token) {
-            throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
+            throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:write) under Advanced Options to fetch directly on GitHub Pages.");
           }
-          const hdrs = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" };
+          const hdrs = getGhHeaders();
           const runsRes = await fetch(
             "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml/runs?status=success&per_page=1",
             { headers: hdrs }

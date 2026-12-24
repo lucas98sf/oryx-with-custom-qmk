@@ -477,7 +477,7 @@ function buildOryxTab(h: H, visible: boolean) {
             )
           ),
           h.label.class("ctrl").style({ marginTop: "8px", maxWidth: "420px" }).children(
-            h.span.children("Optional GitHub PAT (actions:read) for direct CI .bin fetch on Pages"),
+            h.span.children("GitHub PAT (actions:write) for 1-click Build + Flash on Pages"),
             h.input.attr("id", "txtGhToken").attr("type", "text").attr("placeholder", "github_pat_... (stored in localStorage)").attr("autocomplete", "off")
           )
         ),
