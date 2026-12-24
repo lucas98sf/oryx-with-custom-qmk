@@ -87,6 +87,7 @@ interface USBConfiguration {
 }
 
 interface USBDevice {
+  readonly opened: boolean;
   vendorId: number;
   productId: number;
   productName?: string;
@@ -108,6 +109,7 @@ interface USBDevice {
 }
 
 interface NavigatorUSB {
+  getDevices(): Promise<USBDevice[]>;
   requestDevice(options: { filters: Array<{ vendorId?: number; productId?: number }> }): Promise<USBDevice>;
 }
 

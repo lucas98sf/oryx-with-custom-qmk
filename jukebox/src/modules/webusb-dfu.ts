@@ -51,8 +51,11 @@ export function stripDfuSuffix(rawBytes: Uint8Array, log: (line: string) => void
       if (calcCrc !== storedCrc) {
         throw new Error(`DFU suffix CRC mismatch (0x${calcCrc.toString(16)} != 0x${storedCrc.toString(16)})`);
       }
-      if (vid !== 0xffff && vid !== 0x3297) {
-        throw new Error(`Unexpected firmware VID 0x${vid.toString(16)} (expected ZSA 0x3297)`);
+      if (vid !== 0xffff && vid !== 0x3297 && vid !== STM32_DFU_VID) {
+        throw new Error(`Unexpected firmware VID 0x${vid.toString(16)} (expected STM32 0x0483 or ZSA 0x3297)`);
+      }
+      if (vid === STM32_DFU_VID && pid !== 0xffff && pid !== STM32_DFU_PID) {
+        throw new Error(`Unexpected STM32 DFU PID 0x${pid.toString(16)} (expected 0xdf11)`);
       }
       log(`Stripped valid DFU 1.1 suffix (VID:0x${vid.toString(16)} PID:0x${pid.toString(16)}, CRC OK)`);
       return rawBytes.subarray(0, off);
@@ -100,6 +103,22 @@ async function clearErrorIfNeeded(dev: USBDevice, iface: number): Promise<DfuSta
   return st;
 }
 
+export async function requestDfuDevice(log: (line: string) => void = () => {}): Promise<USBDevice> {
+  if (!isWebUsbSupported() || !navigator.usb) {
+    throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
+  }
+  const existing = await navigator.usb.getDevices();
+  const match = existing.find((d) => d.vendorId === STM32_DFU_VID && d.productId === STM32_DFU_PID);
+  if (match) {
+    log("Using previously authorized STM32 DFU bootloader (VID 0x0483 / PID 0xDF11).");
+    return match;
+  }
+  log("Requesting STM32 DFU bootloader (VID 0x0483 / PID 0xDF11)...");
+  return navigator.usb.requestDevice({
+    filters: [{ vendorId: STM32_DFU_VID, productId: STM32_DFU_PID }],
+  });
+}
+
 async function dnload(dev: USBDevice, iface: number, blockNum: number, data: Uint8Array): Promise<DfuStatus> {
   const res = await dev.controlTransferOut(
     { requestType: "class", recipient: "interface", request: DFU_DNLOAD, value: blockNum, index: iface },
@@ -109,7 +128,6 @@ async function dnload(dev: USBDevice, iface: number, blockNum: number, data: Uin
     throw new Error(`DFU_DNLOAD block ${blockNum} failed (${res.status})`);
   }
   let st = await getStatus(dev, iface);
-  if (st.pollMs > 0) await new Promise((r) => setTimeout(r, st.pollMs));
   let guard = 0;
   while (
     st.state !== DFU_STATE_DFU_DNLOAD_IDLE &&
@@ -153,13 +171,14 @@ function findDfuInterface(dev: USBDevice): { iface: number; alt: number } {
 }
 
 export interface FlashCallbacks {
+  device?: USBDevice;
   onProgress?: (pct: number, step: string) => void;
   onLog?: (line: string) => void;
 }
 
 export async function flashBinViaWebUsb(
   arrayBuffer: ArrayBuffer,
-  { onProgress = () => {}, onLog = () => {} }: FlashCallbacks = {}
+  { device, onProgress = () => {}, onLog = () => {} }: FlashCallbacks = {}
 ): Promise<void> {
   if (!isWebUsbSupported() || !navigator.usb) {
     throw new Error("WebUSB is not supported in this browser. Use Chrome or Edge.");
@@ -173,12 +192,9 @@ export async function flashBinViaWebUsb(
     );
   }
 
-  onLog("Requesting STM32 DFU bootloader (VID 0x0483 / PID 0xDF11)...");
-  const dev = await navigator.usb.requestDevice({
-    filters: [{ vendorId: STM32_DFU_VID, productId: STM32_DFU_PID }],
-  });
+  const dev = device ?? (await requestDfuDevice(onLog));
 
-  await dev.open();
+  if (!dev.opened) await dev.open();
   try {
     if (!dev.configuration) await dev.selectConfiguration(1);
     const { iface, alt } = findDfuInterface(dev);

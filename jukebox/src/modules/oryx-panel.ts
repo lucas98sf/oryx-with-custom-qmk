@@ -1,4 +1,4 @@
-import { flashBinViaWebUsb, isWebUsbSupported } from "./webusb-dfu";
+import { flashBinViaWebUsb, isWebUsbSupported, requestDfuDevice } from "./webusb-dfu";
 
 export interface OryxPanelHandle {
   onActivate(): void;
@@ -174,11 +174,12 @@ export function initOryxPanel(): OryxPanelHandle {
     throw new Error("No .bin file found inside artifact ZIP");
   }
 
-  async function flashBufferWithProgress(buf: ArrayBuffer, label: string): Promise<void> {
+  async function flashBufferWithProgress(buf: ArrayBuffer, label: string, device?: USBDevice): Promise<void> {
     if (dfuProgressWrap) dfuProgressWrap.style.display = "block";
     if (dfuProgressBar) dfuProgressBar.style.width = "0%";
     oryxBuildStatus.textContent = `FLASHING ${label} VIA WEBUSB DFU...`;
     await flashBinViaWebUsb(buf, {
+      device,
       onProgress(pct, step) {
         if (dfuProgressBar) dfuProgressBar.style.width = `${pct}%`;
         oryxBuildStatus.textContent = `[DFU ${pct}%] ${step}`;
@@ -197,6 +198,15 @@ export function initOryxPanel(): OryxPanelHandle {
     btnFetchAndFlashDfu.addEventListener("click", async () => {
       btnFetchAndFlashDfu.disabled = true;
       try {
+        const token = (txtGhToken?.value || localStorage.getItem("ml_gh_pat") || "").trim();
+        if (window.location.hostname.endsWith("github.io") && !token) {
+          throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
+        }
+
+        const dfuDevice = await requestDfuDevice((line) => {
+          oryxBuildStatus.textContent = line;
+        });
+
         oryxBuildStatus.textContent = "FETCHING LATEST CI FIRMWARE .BIN...";
         let binBuf: ArrayBuffer | null = null;
         let label = "firmware.bin";
@@ -211,7 +221,6 @@ export function initOryxPanel(): OryxPanelHandle {
         } catch {}
 
         if (!binBuf) {
-          const token = (txtGhToken?.value || localStorage.getItem("ml_gh_pat") || "").trim();
           if (!token) {
             throw new Error("Run jukebox\\jukebox.cmd locally, or enter a GitHub PAT (actions:read) under Advanced Options to fetch directly on GitHub Pages.");
           }
@@ -239,7 +248,7 @@ export function initOryxPanel(): OryxPanelHandle {
           label = `${extracted.name} (run #${run.run_number})`;
         }
 
-        await flashBufferWithProgress(binBuf, label);
+        await flashBufferWithProgress(binBuf, label, dfuDevice);
       } catch (err) {
         oryxBuildStatus.textContent = "CI DFU ERROR: " + (err instanceof Error ? err.message : String(err));
       } finally {
