@@ -19,7 +19,6 @@ idf_component_register(
         esp_adc
         esp_lcd
         esp_partition
-        esp_pm
         esp_timer
         esp_wifi
         esp_netif
