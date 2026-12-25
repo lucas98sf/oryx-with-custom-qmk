@@ -72,13 +72,15 @@ static void handle_cmd(char *line)
         int bat_mv = 0, usb_mv = 0;
         battery_monitor_get(&usb_pwr, &bat_pct, &bat_mv, &usb_mv);
         uint32_t max_gif = s_gif_part ? s_gif_part->size : 0;
-        char resp[320];
+        char resp[384];
         snprintf(resp, sizeof(resp),
                  "OK {\"role\":\"host\",\"mode\":\"%s\",\"mac\":\"%s\",\"peer\":\"%s\","
-                 "\"enc\":%s,\"auto_eco\":%u,\"eco\":%s,\"usb\":%s,\"bat_pct\":%u,"
-                 "\"bat_mv\":%d,\"usb_mv\":%d,\"custom_gif\":%s,\"gif_max\":%u,\"w\":120,\"h\":102}",
+                 "\"enc\":%s,\"ch\":%u,\"rssi\":%d,\"auto_eco\":%u,\"eco\":%s,\"usb\":%s,"
+                 "\"bat_pct\":%u,\"bat_mv\":%d,\"usb_mv\":%d,\"custom_gif\":%s,\"gif_max\":%u,\"w\":120,\"h\":102}",
                  adapter_mode_name(s_mode), s_own_mac, peer,
                  enc ? "true" : "false",
+                 (unsigned)transport_espnow_get_channel(),
+                 (int)transport_espnow_get_rssi(),
                  (unsigned)hotkey_router_get_auto_eco_sec(),
                  lcd_ui_is_eco() ? "true" : "false",
                  usb_pwr ? "true" : "false",
@@ -86,6 +88,18 @@ static void handle_cmd(char *line)
                  lcd_ui_has_custom_gif() ? "true" : "false",
                  (unsigned)max_gif);
         reply_line(resp);
+    } else if (strncmp(line, "SET_CHANNEL ", 12) == 0) {
+        char *endp = NULL;
+        unsigned long ch = strtoul(line + 12, &endp, 10);
+        if (endp == line + 12 || *endp != '\0' || ch < 1 || ch > 13) {
+            reply_line("ERR RANGE_1_13");
+        } else if (transport_espnow_set_channel((uint8_t)ch) == ESP_OK) {
+            char resp[48];
+            snprintf(resp, sizeof(resp), "OK CHANNEL %lu", ch);
+            reply_line(resp);
+        } else {
+            reply_line("ERR NVS");
+        }
     } else if (strncmp(line, "SET_KEY ", 8) == 0) {
         esp_err_t err = transport_espnow_set_key(line + 8);
         if (err == ESP_OK) {

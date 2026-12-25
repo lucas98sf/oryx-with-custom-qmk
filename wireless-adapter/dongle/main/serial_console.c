@@ -83,16 +83,32 @@ static void handle_cmd(char *line)
         char peer[18] = "00:00:00:00:00:00";
         espnow_rx_get_peer_mac(peer);
         uint32_t max_gif = s_gif_part ? s_gif_part->size : 0;
-        char resp[320];
+        char resp[384];
         snprintf(resp, sizeof(resp),
                  "OK {\"role\":\"dongle\",\"mode\":\"2.4GHz\",\"mac\":\"%s\",\"peer\":\"%s\","
-                 "\"enc\":%s,\"bios\":%s,\"custom_gif\":%s,\"gif_max\":%u,\"w\":80,\"h\":132}",
+                 "\"enc\":%s,\"ch\":%u,\"rssi\":%d,\"dups\":%u,\"bios\":%s,"
+                 "\"custom_gif\":%s,\"gif_max\":%u,\"w\":80,\"h\":132}",
                  s_own_mac, peer,
                  espnow_rx_is_encrypted() ? "true" : "false",
+                 (unsigned)espnow_rx_get_channel(),
+                 (int)espnow_rx_get_rssi(),
+                 (unsigned)espnow_rx_get_dup_count(),
                  usb_hid_device_is_bios_mode() ? "true" : "false",
                  status_lcd_has_custom_gif() ? "true" : "false",
                  (unsigned)max_gif);
         reply_line(resp);
+    } else if (strncmp(line, "SET_CHANNEL ", 12) == 0) {
+        char *endp = NULL;
+        unsigned long ch = strtoul(line + 12, &endp, 10);
+        if (endp == line + 12 || *endp != '\0' || ch < 1 || ch > 13) {
+            reply_line("ERR RANGE_1_13");
+        } else if (espnow_rx_set_channel((uint8_t)ch) == ESP_OK) {
+            char resp[48];
+            snprintf(resp, sizeof(resp), "OK CHANNEL %lu", ch);
+            reply_line(resp);
+        } else {
+            reply_line("ERR NVS");
+        }
     } else if (strncmp(line, "SET_KEY ", 8) == 0) {
         esp_err_t err = espnow_rx_set_key(line + 8);
         if (err == ESP_OK) {

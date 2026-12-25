@@ -26,6 +26,10 @@ static const char *TAG = "router";
 #define HID_KEY_3           0x20
 #define HID_KEY_0           0x27
 
+#define HOST_HELD_HEARTBEAT_US   350000LL
+#define HOST_BLE_IDLE_TIMEOUT_US 10000000LL
+#define HOST_ECO_PS_DELAY_US     5000000LL
+
 typedef struct {
     QueueHandle_t             queue;
     adapter_mode_t            mode;
@@ -116,7 +120,12 @@ static void router_task(void *arg)
     (void)arg;
     hid_input_evt_t evt;
     int64_t last_activity_us = esp_timer_get_time();
+    int64_t last_tx_us = last_activity_us;
     bool auto_eco_active = false;
+    bool ble_idle_active = false;
+    bool kbd_held = false;
+    bool mouse_btn_held = false;
+    bool consumer_held = false;
 #if CONFIG_HOST_ENABLE_HOTKEY_SWITCH
     bool prev_rot_host = false;
     bool prev_rot_dongle = false;
@@ -133,15 +142,37 @@ static void router_task(void *arg)
 #endif
 
     while (1) {
-        if (xQueueReceive(s_ctx.queue, &evt, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        bool any_held = kbd_held || mouse_btn_held || consumer_held;
+        TickType_t wait_ticks = (any_held && s_ctx.mode == ADAPTER_MODE_ESPNOW)
+                                    ? pdMS_TO_TICKS(100)
+                                    : pdMS_TO_TICKS(1000);
+        if (xQueueReceive(s_ctx.queue, &evt, wait_ticks) != pdTRUE) {
+            int64_t now_us = esp_timer_get_time();
+            int64_t idle_us = now_us - last_activity_us;
+            if (any_held && s_ctx.mode == ADAPTER_MODE_ESPNOW &&
+                (now_us - last_tx_us) >= HOST_HELD_HEARTBEAT_US) {
+                (void)transport_espnow_send_heartbeat();
+                last_tx_us = now_us;
+            }
             uint32_t timeout_s = s_auto_eco_sec;
             if (timeout_s > 0 && !auto_eco_active && !lcd_ui_is_eco()) {
-                int64_t idle_us = esp_timer_get_time() - last_activity_us;
                 if (idle_us >= (int64_t)timeout_s * 1000000LL) {
                     ESP_LOGI(TAG, "Auto-Eco triggered after %us idle", (unsigned)timeout_s);
                     auto_eco_active = true;
                     lcd_ui_set_idle_eco(true);
                     (void)usb_hid_host_set_eco_led(true);
+                }
+            }
+            if (!any_held) {
+                if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                    if ((auto_eco_active || lcd_ui_is_eco()) && idle_us >= HOST_ECO_PS_DELAY_US) {
+                        transport_espnow_set_idle_ps(true);
+                    }
+                } else {
+                    if (!ble_idle_active && idle_us >= HOST_BLE_IDLE_TIMEOUT_US) {
+                        transport_ble_set_idle(true);
+                        ble_idle_active = true;
+                    }
                 }
             }
             continue;
@@ -157,18 +188,28 @@ static void router_task(void *arg)
                 lcd_ui_set_idle_eco(false);
                 (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
             }
+            if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                transport_espnow_set_idle_ps(false);
+            } else {
+                transport_ble_set_idle(false);
+                ble_idle_active = false;
+            }
         }
 
         if (evt.type == HID_EVT_MOUSE) {
+            mouse_btn_held = (evt.mouse.buttons != 0);
             if (s_ctx.send_mouse_fn) {
                 s_ctx.send_mouse_fn(&evt.mouse);
+                last_tx_us = esp_timer_get_time();
             }
             continue;
         }
 
         if (evt.type == HID_EVT_CONSUMER) {
+            consumer_held = (evt.consumer != 0);
             if (s_ctx.send_consumer_fn) {
                 s_ctx.send_consumer_fn(evt.consumer);
+                last_tx_us = esp_timer_get_time();
             }
             continue;
         }
@@ -180,6 +221,7 @@ static void router_task(void *arg)
             ESP_LOGI(TAG, "Hotkey detected -> mode %s", adapter_mode_name(target_mode));
 
             /* Send an all-zero release report before rebooting so no key sticks */
+            kbd_held = false;
             if (s_ctx.send_kbd_fn) {
                 hid_kbd_report_t empty = {0};
                 s_ctx.send_kbd_fn(&empty);
@@ -219,6 +261,9 @@ static void router_task(void *arg)
             auto_eco_active = false;
             lcd_ui_toggle_eco();
             (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
+            if (!lcd_ui_is_eco() && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                transport_espnow_set_idle_ps(false);
+            }
         }
         if (bios_key && !prev_bios && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
             ESP_LOGI(TAG, "Hotkey ScrollLock+B -> toggle Dongle BIOS Boot mode");
@@ -264,12 +309,16 @@ static void router_task(void *arg)
         last_sent = filtered;
         has_last_sent = true;
 
+        kbd_held = !report_is_empty(&filtered);
         if (s_ctx.send_kbd_fn) {
             s_ctx.send_kbd_fn(&filtered);
+            last_tx_us = esp_timer_get_time();
         }
 #else
+        kbd_held = !report_is_empty(report);
         if (s_ctx.send_kbd_fn) {
             s_ctx.send_kbd_fn(report);
+            last_tx_us = esp_timer_get_time();
         }
 #endif
     }

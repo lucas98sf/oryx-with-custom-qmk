@@ -45,6 +45,11 @@ void      espnow_rx_get_peer_mac(char mac_str_out[18]);
 esp_err_t espnow_rx_set_peer_mac(const char *mac_str);
 bool      espnow_rx_is_encrypted(void);
 esp_err_t espnow_rx_set_key(const char *hex32_or_off);
+int64_t   espnow_rx_get_last_rx_us(void);
+uint8_t   espnow_rx_get_channel(void);
+esp_err_t espnow_rx_set_channel(uint8_t ch);
+int8_t    espnow_rx_get_rssi(void);
+uint32_t  espnow_rx_get_dup_count(void);
 
 #ifdef __cplusplus
 }

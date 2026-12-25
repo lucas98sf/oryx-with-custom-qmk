@@ -6,6 +6,7 @@
 #include "esp_hidd.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "host/ble_gap.h"
 #include "host/ble_hs.h"
 #include "host/ble_hs_id.h"
@@ -137,12 +138,15 @@ static esp_hidd_dev_t *s_hid_dev = NULL;
 static transport_callbacks_t s_cbs = {0};
 static bool s_connected = false;
 static bool s_ble_initialized = false;
+static bool s_adv_fast_phase = true;
+static bool s_ble_idle_mode = false;
+static int64_t s_last_param_upd_us = 0;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t s_slot_addr[6] = {0};
 
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg);
 
-static void ble_start_advertising(void)
+static void ble_start_advertising(bool fast)
 {
     struct ble_hs_adv_fields fields = {0};
     fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
@@ -167,15 +171,25 @@ static void ble_start_advertising(void)
     struct ble_gap_adv_params adv_params = {0};
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    adv_params.itvl_min = BLE_GAP_ADV_FAST_INTERVAL1_MIN;
-    adv_params.itvl_max = BLE_GAP_ADV_FAST_INTERVAL1_MAX;
+    int32_t duration_ms;
+    if (fast) {
+        adv_params.itvl_min = 0x20;    /* 32 * 0.625ms = 20ms */
+        adv_params.itvl_max = 0x40;    /* 64 * 0.625ms = 40ms */
+        duration_ms = 30000;
+        s_adv_fast_phase = true;
+    } else {
+        adv_params.itvl_min = 0x0100;  /* 256 * 0.625ms = 160ms */
+        adv_params.itvl_max = 0x0200;  /* 512 * 0.625ms = 320ms */
+        duration_ms = BLE_HS_FOREVER;
+        s_adv_fast_phase = false;
+    }
 
-    rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, NULL, BLE_HS_FOREVER,
+    rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, NULL, duration_ms,
                            &adv_params, ble_gap_event_cb, NULL);
     if (rc != 0) {
         ESP_LOGE(TAG, "ble_gap_adv_start failed: %d", rc);
     } else {
-        ESP_LOGI(TAG, "Advertising as '%s'", s_dev_name);
+        ESP_LOGI(TAG, "Advertising as '%s' (%s)", s_dev_name, fast ? "FAST 20-40ms / 30s" : "SLOW 160-320ms");
     }
 }
 
@@ -186,6 +200,8 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
                 s_conn_handle = event->connect.conn_handle;
+                s_ble_idle_mode = false;
+                s_last_param_upd_us = esp_timer_get_time();
                 ESP_LOGI(TAG, "BLE GAP connected (handle=%u)", event->connect.conn_handle);
                 /* Request low-latency connection parameters (7.5ms - 15ms) */
                 struct ble_gap_upd_params upd = {
@@ -197,7 +213,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
                 ble_gap_update_params(event->connect.conn_handle, &upd);
                 ble_gap_security_initiate(event->connect.conn_handle);
             } else {
-                ble_start_advertising();
+                ble_start_advertising(true);
             }
             break;
 
@@ -205,14 +221,17 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             ESP_LOGI(TAG, "BLE GAP disconnected (reason=%d)", event->disconnect.reason);
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             s_connected = false;
+            s_ble_idle_mode = false;
             if (s_cbs.on_conn_change) {
                 s_cbs.on_conn_change(false);
             }
-            ble_start_advertising();
+            ble_start_advertising(true);
             break;
 
         case BLE_GAP_EVENT_ADV_COMPLETE:
-            ble_start_advertising();
+            if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                ble_start_advertising(false);
+            }
             break;
 
         case BLE_GAP_EVENT_ENC_CHANGE:
@@ -282,7 +301,7 @@ static void ble_on_sync(void)
     if (rc != 0) {
         ESP_LOGE(TAG, "ble_hs_id_set_rnd failed: %d", rc);
     }
-    ble_start_advertising();
+    ble_start_advertising(true);
 }
 
 static void nimble_host_task(void *param)
@@ -383,7 +402,54 @@ esp_err_t transport_ble_clear_bonds(void)
         ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     } else {
         ble_gap_adv_stop();
-        ble_start_advertising();
+        ble_start_advertising(true);
     }
     return (rc == 0) ? ESP_OK : ESP_FAIL;
+}
+
+void transport_ble_set_idle(bool idle)
+{
+    if (!s_ble_initialized) {
+        return;
+    }
+    if (!s_connected || s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        if (!idle && !s_adv_fast_phase) {
+            if (ble_gap_adv_active()) {
+                ble_gap_adv_stop();
+            }
+            ble_start_advertising(true);
+        }
+        return;
+    }
+    if (idle == s_ble_idle_mode) {
+        return;
+    }
+
+    int64_t now_us = esp_timer_get_time();
+    int64_t min_gap_us = idle ? 3000000LL : 1000000LL;
+    if ((now_us - s_last_param_upd_us) < min_gap_us) {
+        return;
+    }
+
+    struct ble_gap_upd_params upd;
+    if (idle) {
+        upd.itvl_min = 12;            /* 15ms */
+        upd.itvl_max = 24;            /* 30ms */
+        upd.latency = 15;             /* Skip up to 15 idle events */
+        upd.supervision_timeout = 600;
+    } else {
+        upd.itvl_min = 6;             /* 7.5ms */
+        upd.itvl_max = 12;            /* 15ms */
+        upd.latency = 0;              /* Immediate response while typing */
+        upd.supervision_timeout = 400;
+    }
+    int rc = ble_gap_update_params(s_conn_handle, &upd);
+    if (rc == 0) {
+        s_ble_idle_mode = idle;
+        s_last_param_upd_us = now_us;
+        ESP_LOGI(TAG, "BLE conn params -> %s (latency=%u)",
+                 idle ? "IDLE ECO" : "ACTIVE LOW-LATENCY", (unsigned)upd.latency);
+    } else {
+        ESP_LOGW(TAG, "ble_gap_update_params(%s) failed: %d", idle ? "idle" : "active", rc);
+    }
 }

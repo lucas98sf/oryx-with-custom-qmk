@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_pm.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "nvs_flash.h"
@@ -164,6 +165,15 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+#if CONFIG_PM_ENABLE
+    const esp_pm_config_t pm_cfg = {
+        .max_freq_mhz = 240,
+        .min_freq_mhz = 80,
+        .light_sleep_enable = false,
+    };
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_pm_configure(&pm_cfg));
+#endif
 
     /* 3. Load persisted operating mode (0 = 2.4GHz, 1..3 = BLE slots) */
     adapter_mode_t mode = mode_manager_load();

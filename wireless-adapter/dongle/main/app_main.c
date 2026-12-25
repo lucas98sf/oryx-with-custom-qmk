@@ -77,13 +77,30 @@ static void on_espnow_cmd(wireless_cmd_t cmd)
     }
 }
 
+#define DONGLE_STUCK_KEY_TIMEOUT_US 1300000LL
+
+static bool kbd_report_is_held(const hid_kbd_report_t *r)
+{
+    if (r->modifier != 0) return true;
+    for (int i = 0; i < 6; i++) {
+        if (r->keycode[i] != 0) return true;
+    }
+    return false;
+}
+
 static void hid_forward_task(void *arg)
 {
     (void)arg;
     hid_input_evt_t evt;
+    bool kbd_held = false;
+    bool mouse_btn_held = false;
+    bool consumer_held = false;
 
     while (1) {
-        if (xQueueReceive(s_report_queue, &evt, portMAX_DELAY) == pdTRUE) {
+        TickType_t wait_ticks = (kbd_held || mouse_btn_held || consumer_held)
+                                    ? pdMS_TO_TICKS(150)
+                                    : portMAX_DELAY;
+        if (xQueueReceive(s_report_queue, &evt, wait_ticks) == pdTRUE) {
             s_last_rx_us = esp_timer_get_time();
             for (int attempt = 0; attempt < 10; attempt++) {
                 esp_err_t err = ESP_OK;
@@ -99,6 +116,43 @@ static void hid_forward_task(void *arg)
                 }
                 vTaskDelay(pdMS_TO_TICKS(1));
             }
+            if (evt.type == HID_EVT_MOUSE) {
+                mouse_btn_held = (evt.mouse.buttons != 0);
+            } else if (evt.type == HID_EVT_CONSUMER) {
+                consumer_held = (evt.consumer != 0);
+            } else {
+                kbd_held = kbd_report_is_held(&evt.kbd);
+            }
+        } else {
+            int64_t last_pkt = espnow_rx_get_last_rx_us();
+            int64_t now_us = esp_timer_get_time();
+            if (last_pkt > 0 && (now_us - last_pkt) >= DONGLE_STUCK_KEY_TIMEOUT_US) {
+                ESP_LOGW(TAG, "Host link timeout (%lldms) — releasing held inputs",
+                         (long long)((now_us - last_pkt) / 1000));
+                if (kbd_held) {
+                    hid_kbd_report_t zero_kbd = {0};
+                    for (int attempt = 0; attempt < 10; attempt++) {
+                        if (usb_hid_device_send_kbd(&zero_kbd) != ESP_ERR_TIMEOUT) break;
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                    kbd_held = false;
+                }
+                if (mouse_btn_held) {
+                    wireless_mouse_report_t zero_mouse = {0};
+                    for (int attempt = 0; attempt < 10; attempt++) {
+                        if (usb_hid_device_send_mouse(&zero_mouse) != ESP_ERR_TIMEOUT) break;
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                    mouse_btn_held = false;
+                }
+                if (consumer_held) {
+                    for (int attempt = 0; attempt < 10; attempt++) {
+                        if (usb_hid_device_send_consumer(0) != ESP_ERR_TIMEOUT) break;
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                    consumer_held = false;
+                }
+            }
         }
     }
 }
@@ -109,8 +163,10 @@ static void status_ui_task(void *arg)
     uint32_t hb_ticks = 0;
     while (1) {
         bool usb_ok = usb_hid_device_is_mounted();
-        int64_t age_ms = (esp_timer_get_time() - s_last_rx_us) / 1000;
-        bool link_active = (s_last_rx_us > 0) && (age_ms < 5000);
+        int64_t espnow_rx_us = espnow_rx_get_last_rx_us();
+        int64_t latest_rx = (espnow_rx_us > s_last_rx_us) ? espnow_rx_us : s_last_rx_us;
+        int64_t age_ms = (esp_timer_get_time() - latest_rx) / 1000;
+        bool link_active = (latest_rx > 0) && (age_ms < 5000);
         uint8_t leds = s_led_mask;
         bool caps_on = (leds & 0x02) != 0;
 
