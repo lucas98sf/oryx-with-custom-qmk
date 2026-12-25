@@ -49,6 +49,7 @@ static bool s_link = false;
 static uint8_t s_leds = 0;
 static bool s_flipped = false; /* false=0xC8 (upright), true=0x08 (180 deg) */
 static volatile bool s_anim_paused = false;
+static volatile bool s_sleeping = false;
 
 static esp_partition_mmap_handle_t s_gif_mmap = 0;
 static const void *s_gif_map_ptr = NULL;
@@ -221,9 +222,13 @@ static void lcd_anim_task(void *arg)
     (void)arg;
     uint8_t frame = 0;
     while (1) {
+        if (s_sleeping || s_anim_paused) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
         uint32_t delay_ms = ASUKA_DONGLE_DELAY_MS;
-        if (!s_anim_paused && s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-            if (!s_anim_paused) {
+        if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            if (!s_anim_paused && !s_sleeping) {
                 uint16_t total = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->frames : ASUKA_DONGLE_FRAMES;
                 delay_ms = (s_gif_custom && s_gif_hdr) ? s_gif_hdr->delay_ms : ASUKA_DONGLE_DELAY_MS;
                 lcd_draw_anim_frame_locked(frame);
@@ -379,7 +384,9 @@ void status_lcd_update(bool usb_mounted, bool link_active, uint8_t led_mask)
         s_usb = usb_mounted;
         s_link = link_active;
         s_leds = led_mask;
-        lcd_redraw_hud_locked();
+        if (!s_sleeping) {
+            lcd_redraw_hud_locked();
+        }
     }
     xSemaphoreGive(s_mutex);
 }
@@ -391,11 +398,47 @@ void status_lcd_flip_180(void)
     bool next = !s_flipped;
     lcd_apply_orientation_locked(next);
     lcd_save_flip_nvs(next);
-    lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
-    lcd_redraw_hud_locked();
-    lcd_draw_anim_frame_locked(0);
+    if (!s_sleeping) {
+        lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
+        lcd_redraw_hud_locked();
+        lcd_draw_anim_frame_locked(0);
+    }
     xSemaphoreGive(s_mutex);
     ESP_LOGI(TAG, "Dongle LCD flipped -> %s", next ? "180 deg" : "0 deg");
+}
+
+void status_lcd_set_sleep(bool sleep)
+{
+    if (!s_mutex || !s_spi) return;
+    if (sleep == s_sleeping) return;
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (sleep != s_sleeping) {
+        if (sleep) {
+            s_sleeping = true;
+            gpio_set_level(DONGLE_LCD_PIN_BL, 1); /* Backlight OFF (active LOW) */
+            lcd_cmd(0x28); /* DISPOFF */
+            lcd_cmd(0x10); /* SLPIN */
+            ESP_LOGI(TAG, "Dongle LCD -> SLEEP (backlight & panel OFF)");
+        } else {
+            lcd_cmd(0x11); /* SLPOUT */
+            vTaskDelay(pdMS_TO_TICKS(120));
+            lcd_apply_orientation_locked(s_flipped);
+            lcd_cmd(0x29); /* DISPON */
+            lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
+            lcd_redraw_hud_locked();
+            lcd_draw_anim_frame_locked(0);
+            s_sleeping = false;
+            gpio_set_level(DONGLE_LCD_PIN_BL, 0); /* Backlight ON (active LOW) */
+            ESP_LOGI(TAG, "Dongle LCD -> AWAKE");
+        }
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+bool status_lcd_is_sleeping(void)
+{
+    return s_sleeping;
 }
 
 void status_lcd_pause_gif(void)
@@ -413,7 +456,7 @@ void status_lcd_reload_gif(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     lcd_load_custom_gif_locked();
     s_anim_paused = false;
-    if (s_spi) {
+    if (s_spi && !s_sleeping) {
         lcd_fill_rect(0, ART_Y, DONGLE_LCD_W, BOT_BAR_Y - ART_Y, rgb565_be(10, 8, 12));
         lcd_redraw_hud_locked();
         lcd_draw_anim_frame_locked(0);
@@ -434,6 +477,8 @@ void status_lcd_update(bool usb_mounted, bool link_active, uint8_t led_mask)
     (void)usb_mounted; (void)link_active; (void)led_mask;
 }
 void status_lcd_flip_180(void) {}
+void status_lcd_set_sleep(bool sleep) { (void)sleep; }
+bool status_lcd_is_sleeping(void) { return false; }
 void status_lcd_pause_gif(void) {}
 void status_lcd_reload_gif(void) {}
 bool status_lcd_has_custom_gif(void) { return false; }

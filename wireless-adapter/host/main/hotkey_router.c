@@ -161,6 +161,9 @@ static void router_task(void *arg)
                     auto_eco_active = true;
                     lcd_ui_set_idle_eco(true);
                     (void)usb_hid_host_set_eco_led(true);
+                    if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                        (void)transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_ECO_ON);
+                    }
                 }
             }
             if (!any_held) {
@@ -187,6 +190,10 @@ static void router_task(void *arg)
                 auto_eco_active = false;
                 lcd_ui_set_idle_eco(false);
                 (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
+                if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                    (void)transport_espnow_send_cmd(
+                        lcd_ui_is_eco() ? WIRELESS_CMD_DONGLE_ECO_ON : WIRELESS_CMD_DONGLE_ECO_OFF);
+                }
             }
             if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
                 transport_espnow_set_idle_ps(false);
@@ -261,8 +268,12 @@ static void router_task(void *arg)
             auto_eco_active = false;
             lcd_ui_toggle_eco();
             (void)usb_hid_host_set_eco_led(lcd_ui_is_eco());
-            if (!lcd_ui_is_eco() && s_ctx.mode == ADAPTER_MODE_ESPNOW) {
-                transport_espnow_set_idle_ps(false);
+            if (s_ctx.mode == ADAPTER_MODE_ESPNOW) {
+                (void)transport_espnow_send_cmd(
+                    lcd_ui_is_eco() ? WIRELESS_CMD_DONGLE_ECO_ON : WIRELESS_CMD_DONGLE_ECO_OFF);
+                if (!lcd_ui_is_eco()) {
+                    transport_espnow_set_idle_ps(false);
+                }
             }
         }
         if (bios_key && !prev_bios && s_ctx.mode == ADAPTER_MODE_ESPNOW) {

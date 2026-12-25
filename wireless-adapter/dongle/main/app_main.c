@@ -22,6 +22,7 @@ static volatile uint8_t s_led_mask = 0;
 static volatile int64_t s_last_rx_us = 0;
 static volatile bool s_pending_lcd_flip = false;
 static volatile bool s_pending_bios_toggle = false;
+static volatile bool s_host_eco = false;
 
 static void on_pc_led_update(uint8_t led_mask)
 {
@@ -74,6 +75,10 @@ static void on_espnow_cmd(wireless_cmd_t cmd)
         s_pending_lcd_flip = true;
     } else if (cmd == WIRELESS_CMD_DONGLE_TOGGLE_BIOS) {
         s_pending_bios_toggle = true;
+    } else if (cmd == WIRELESS_CMD_DONGLE_ECO_ON) {
+        s_host_eco = true;
+    } else if (cmd == WIRELESS_CMD_DONGLE_ECO_OFF) {
+        s_host_eco = false;
     }
 }
 
@@ -161,8 +166,19 @@ static void status_ui_task(void *arg)
 {
     (void)arg;
     uint32_t hb_ticks = 0;
+    uint32_t unmounted_ticks = 0;
     while (1) {
         bool usb_ok = usb_hid_device_is_mounted();
+        bool usb_susp = usb_hid_device_is_suspended();
+        if (!usb_ok) {
+            if (unmounted_ticks < 100) unmounted_ticks++;
+        } else {
+            unmounted_ticks = 0;
+        }
+        /* PC is off or sleeping: USB suspended, or unmounted for >= 3s (standby 5V only) */
+        bool pc_off = usb_susp || (!usb_ok && unmounted_ticks >= 15);
+        bool sleep_outputs = pc_off || s_host_eco;
+
         int64_t espnow_rx_us = espnow_rx_get_last_rx_us();
         int64_t latest_rx = (espnow_rx_us > s_last_rx_us) ? espnow_rx_us : s_last_rx_us;
         int64_t age_ms = (esp_timer_get_time() - latest_rx) / 1000;
@@ -170,15 +186,21 @@ static void status_ui_task(void *arg)
         uint8_t leds = s_led_mask;
         bool caps_on = (leds & 0x02) != 0;
 
-        /* Send periodic keepalive heartbeat so Host HUD displays live RSSI */
+        /* Send periodic keepalive heartbeat while PC is awake so Host HUD displays live RSSI */
         if (++hb_ticks >= 15) { /* 15 * 200ms = 3s */
             hb_ticks = 0;
-            (void)espnow_rx_send_heartbeat();
+            if (!pc_off) {
+                (void)espnow_rx_send_heartbeat();
+            }
         }
 
-        /* Update APA102 RGB LED */
-        if (!usb_ok) {
-            status_led_set_rgb(40, 0, 0, 4);      /* Red: USB not mounted */
+        /* Sleep/wake ST7735 LCD + APA102 RGB LED together */
+        status_lcd_set_sleep(sleep_outputs);
+
+        if (sleep_outputs) {
+            status_led_set_rgb(0, 0, 0, 0);       /* Off: PC off/suspended or Host Eco */
+        } else if (!usb_ok) {
+            status_led_set_rgb(40, 0, 0, 4);      /* Red: USB enumerating / not mounted */
         } else if (caps_on) {
             status_led_set_rgb(48, 28, 0, 6);     /* Amber: Caps Lock ON */
         } else if (link_active) {
@@ -200,7 +222,7 @@ static void status_ui_task(void *arg)
             esp_restart();
         }
 
-        /* Update 0.96" ST7735 LCD (only redraws on change) */
+        /* Update 0.96" ST7735 LCD (only redraws on change & when awake) */
         status_lcd_update(usb_ok, link_active, leds);
 
         vTaskDelay(pdMS_TO_TICKS(200));

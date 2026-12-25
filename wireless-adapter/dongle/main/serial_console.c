@@ -86,13 +86,14 @@ static void handle_cmd(char *line)
         char resp[384];
         snprintf(resp, sizeof(resp),
                  "OK {\"role\":\"dongle\",\"mode\":\"2.4GHz\",\"mac\":\"%s\",\"peer\":\"%s\","
-                 "\"enc\":%s,\"ch\":%u,\"rssi\":%d,\"dups\":%u,\"bios\":%s,"
+                 "\"enc\":%s,\"ch\":%u,\"rssi\":%d,\"dups\":%u,\"sleep\":%s,\"bios\":%s,"
                  "\"custom_gif\":%s,\"gif_max\":%u,\"w\":80,\"h\":132}",
                  s_own_mac, peer,
                  espnow_rx_is_encrypted() ? "true" : "false",
                  (unsigned)espnow_rx_get_channel(),
                  (int)espnow_rx_get_rssi(),
                  (unsigned)espnow_rx_get_dup_count(),
+                 status_lcd_is_sleeping() ? "true" : "false",
                  usb_hid_device_is_bios_mode() ? "true" : "false",
                  status_lcd_has_custom_gif() ? "true" : "false",
                  (unsigned)max_gif);

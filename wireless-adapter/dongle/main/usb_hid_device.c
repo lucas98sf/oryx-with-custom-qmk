@@ -250,6 +250,11 @@ bool usb_hid_device_is_mounted(void)
     return tud_mounted();
 }
 
+bool usb_hid_device_is_suspended(void)
+{
+    return tud_suspended();
+}
+
 bool usb_hid_device_is_bios_mode(void)
 {
     return s_bios_mode;

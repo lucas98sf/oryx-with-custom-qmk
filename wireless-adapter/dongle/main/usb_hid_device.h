@@ -42,6 +42,7 @@ esp_err_t usb_hid_device_send_consumer(uint16_t usage);
 esp_err_t usb_hid_device_send_raw_hid(const uint8_t data[WIRELESS_RAW_HID_EPSIZE]);
 
 bool      usb_hid_device_is_mounted(void);
+bool      usb_hid_device_is_suspended(void);
 bool      usb_hid_device_is_bios_mode(void);
 esp_err_t usb_hid_device_set_bios_mode(bool bios_mode);
 

@@ -118,6 +118,8 @@ typedef enum {
 typedef enum {
     WIRELESS_CMD_DONGLE_FLIP_LCD    = 0x01, /* Toggle Dongle LCD 180 degrees & persist in NVS */
     WIRELESS_CMD_DONGLE_TOGGLE_BIOS = 0x02, /* Toggle Dongle BIOS Boot Keyboard mode & reboot */
+    WIRELESS_CMD_DONGLE_ECO_ON      = 0x03, /* Turn Dongle LCD + RGB LED off (Host Eco / Auto-Eco) */
+    WIRELESS_CMD_DONGLE_ECO_OFF     = 0x04, /* Restore Dongle LCD + RGB LED (Host woke from Eco) */
 } wireless_cmd_t;
 
 /**

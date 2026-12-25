@@ -24,6 +24,13 @@ void status_lcd_update(bool usb_mounted, bool link_active, uint8_t led_mask);
 void status_lcd_flip_180(void);
 
 /**
+ * Put the Dongle LCD into sleep/blank mode (backlight OFF + ST7735 DISPOFF/SLPIN)
+ * or wake it back up (PC off / USB suspend / Host Eco mode).
+ */
+void status_lcd_set_sleep(bool sleep);
+bool status_lcd_is_sleeping(void);
+
+/**
  * Dynamic GIF partition (`gif_data`) control. Always pause before flash writes.
  */
 void status_lcd_pause_gif(void);

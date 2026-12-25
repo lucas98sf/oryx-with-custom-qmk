@@ -147,6 +147,9 @@ static void on_power_update(bool usb_powered, uint8_t bat_pct, int bat_mv, int u
             ESP_LOGW(TAG, "Low battery (%u%%, %dmV) -> triggering Auto-Eco", (unsigned)bat_pct, bat_mv);
             lcd_ui_set_idle_eco(true);
             (void)usb_hid_host_set_eco_led(true);
+            if (s_active_mode == ADAPTER_MODE_ESPNOW) {
+                (void)transport_espnow_send_cmd(WIRELESS_CMD_DONGLE_ECO_ON);
+            }
         }
     } else if (usb_powered || bat_pct >= 20) {
         s_low_bat_eco_latched = false;
@@ -207,6 +210,8 @@ void app_main(void)
         send_kbd_fn = transport_espnow_send;
         send_mouse_fn = transport_espnow_send_mouse;
         send_consumer_fn = transport_espnow_send_consumer;
+        (void)transport_espnow_send_cmd(
+            lcd_ui_is_eco() ? WIRELESS_CMD_DONGLE_ECO_ON : WIRELESS_CMD_DONGLE_ECO_OFF);
     } else {
         ESP_ERROR_CHECK(transport_ble_init(mode, &cbs, mac_str));
         send_kbd_fn = transport_ble_send;
