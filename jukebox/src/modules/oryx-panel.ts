@@ -58,34 +58,55 @@ function computeOryxBadge(syncedSerial: string): {
   };
 }
 
-function computeKbSyncBadge(
+function computeQmkBadge(
+  lastRunNumber: number,
+  lastRunStatus: string,
+  latestSuccessRun: number,
   kbConnected: boolean,
-  kbFwLabel: string,
-  latestSuccessRun: number
+  kbFwLabel: string
 ): { readonly text: string; readonly cls: string; readonly title: string } {
   const kbBuild = parseQmkBuildNumber(kbFwLabel);
-  if (kbConnected && kbBuild > 0 && latestSuccessRun > 0) {
-    if (kbBuild >= latestSuccessRun) {
+  if (lastRunNumber <= 0) {
+    if (kbConnected && kbBuild > 0) {
       return {
-        text: `KB: #${kbBuild} SYNCED`,
+        text: `QMK: #${kbBuild}`,
         cls: "badge ok",
-        title: `Keyboard firmware (#${kbBuild}) matches latest CI build (#${latestSuccessRun})`,
+        title: `Keyboard firmware build #${kbBuild}`,
       };
     }
     return {
-      text: `KB: #${kbBuild} \u2192 #${latestSuccessRun}`,
-      cls: "badge warn",
-      title: `Keyboard is on #${kbBuild}; CI build #${latestSuccessRun} is ready to flash`,
+      text: "QMK: --",
+      cls: "badge",
+      title: "Latest QMK CI build",
     };
   }
-  if (kbConnected && kbBuild > 0) {
+  if (lastRunStatus !== "success") {
     return {
-      text: `KB: #${kbBuild}`,
-      cls: "badge ok",
-      title: `Keyboard firmware build #${kbBuild}`,
+      text: `QMK: #${lastRunNumber}`,
+      cls: "badge warn",
+      title: `CI run #${lastRunNumber} (${lastRunStatus || "pending"})${kbConnected && kbBuild > 0 ? ` — keyboard on #${kbBuild}` : ""}`,
     };
   }
-  return { text: "", cls: "badge", title: "" };
+  const targetRun = latestSuccessRun || lastRunNumber;
+  if (kbConnected && kbBuild > 0) {
+    if (kbBuild >= targetRun) {
+      return {
+        text: `QMK: #${kbBuild} \u2713`,
+        cls: "badge ok",
+        title: `Keyboard firmware (#${kbBuild}) matches latest CI build (#${targetRun})`,
+      };
+    }
+    return {
+      text: `QMK: #${kbBuild} \u2192 #${targetRun}`,
+      cls: "badge warn",
+      title: `Keyboard is on #${kbBuild}; CI build #${targetRun} is ready to flash`,
+    };
+  }
+  return {
+    text: `QMK: #${lastRunNumber}`,
+    cls: "badge ok",
+    title: `Latest QMK CI build #${lastRunNumber} (connect WebHID to verify keyboard)`,
+  };
 }
 
 function readInitialZoom(): number {
@@ -231,15 +252,14 @@ const OryxModel = Schema.Struct({
   oryxVer: Schema.String,
   oryxVerClass: Schema.String,
   oryxVerTitle: Schema.String,
-  kbSyncText: Schema.String,
-  kbSyncClass: Schema.String,
-  kbSyncTitle: Schema.String,
   qmkRevText: Schema.String,
   qmkRevClass: Schema.String,
+  qmkRevTitle: Schema.String,
   runBadgeText: Schema.String,
   runBadgeClass: Schema.String,
   runUrl: Schema.String,
   lastRunNumber: Schema.Number,
+  lastRunStatus: Schema.String,
   latestSuccessRun: Schema.Number,
   statusText: Schema.String,
   ghToken: Schema.String,
@@ -656,15 +676,14 @@ export const OryxTab = Html.component({
     oryxVer: "ORYX: --",
     oryxVerClass: "badge",
     oryxVerTitle: "Oryx revision hash from WAZaM/config.h",
-    kbSyncText: "",
-    kbSyncClass: "badge",
-    kbSyncTitle: "",
     qmkRevText: "QMK: --",
     qmkRevClass: "badge",
+    qmkRevTitle: "Latest QMK CI build",
     runBadgeText: "CHECKING...",
     runBadgeClass: "badge",
     runUrl: ACTIONS_PAGE_URL,
     lastRunNumber: 0,
+    lastRunStatus: "",
     latestSuccessRun: 0,
     statusText: "Edit in Oryx below, save/compile, then run 1. Build Firmware → 2. Flash Keyboard (DFU) preserving Jukebox slots.",
     ghToken: readInitialToken(),
@@ -699,14 +718,20 @@ export const OryxTab = Html.component({
       BecameVisible: () =>
         $.set({ ...$.model, iframeLoaded: true }).run(RefreshOryxRunsCmd.make({ token: $.model.ghToken })),
       HidSynced: ({ connected, fwLabel }) => {
-        const kb = computeKbSyncBadge(connected, fwLabel, $.model.latestSuccessRun);
+        const qmk = computeQmkBadge(
+          $.model.lastRunNumber,
+          $.model.lastRunStatus,
+          $.model.latestSuccessRun,
+          connected,
+          fwLabel
+        );
         return {
           ...$.model,
           kbConnected: connected,
           kbFwLabel: fwLabel,
-          kbSyncText: kb.text,
-          kbSyncClass: kb.cls,
-          kbSyncTitle: kb.title,
+          qmkRevText: qmk.text,
+          qmkRevClass: qmk.cls,
+          qmkRevTitle: qmk.title,
         };
       },
       ZoomChanged: ({ value }) => {
@@ -726,8 +751,8 @@ export const OryxTab = Html.component({
         const nextSerial = syncedSerial ?? $.model.syncedSerial;
         const nextSuccess = latestSuccessRun || $.model.latestSuccessRun;
         const oryxBadge = computeOryxBadge(nextSerial);
-        const kbBadge = computeKbSyncBadge($.model.kbConnected, $.model.kbFwLabel, nextSuccess);
         if (!found) {
+          const qmk = computeQmkBadge(0, "", nextSuccess, $.model.kbConnected, $.model.kbFwLabel);
           return {
             ...$.model,
             syncedSerial: nextSerial,
@@ -735,13 +760,14 @@ export const OryxTab = Html.component({
             oryxVer: oryxBadge.text,
             oryxVerClass: oryxBadge.cls,
             oryxVerTitle: oryxBadge.title,
-            kbSyncText: kbBadge.text,
-            kbSyncClass: kbBadge.cls,
-            kbSyncTitle: kbBadge.title,
+            qmkRevText: qmk.text,
+            qmkRevClass: qmk.cls,
+            qmkRevTitle: qmk.title,
             runBadgeText: "NO RUNS",
           };
         }
         const st = status === "completed" ? conclusion || "done" : status;
+        const qmk = computeQmkBadge(runNumber, st, nextSuccess, $.model.kbConnected, $.model.kbFwLabel);
         const statusText =
           status === "completed" && conclusion === "success"
             ? `RUN #${runNumber} [SUCCESS] — READY TO FLASH (2. FLASH KEYBOARD (DFU)).`
@@ -762,15 +788,14 @@ export const OryxTab = Html.component({
           oryxVer: oryxBadge.text,
           oryxVerClass: oryxBadge.cls,
           oryxVerTitle: oryxBadge.title,
-          kbSyncText: kbBadge.text,
-          kbSyncClass: kbBadge.cls,
-          kbSyncTitle: kbBadge.title,
-          qmkRevText: `QMK: #${runNumber}`,
-          qmkRevClass: `badge ${st === "success" ? "ok" : "warn"}`,
+          qmkRevText: qmk.text,
+          qmkRevClass: qmk.cls,
+          qmkRevTitle: qmk.title,
           runBadgeText: `BUILD: ${st.toUpperCase()}`,
           runBadgeClass: `badge ${st === "success" ? "ok" : st === "failure" ? "warn" : ""}`,
           runUrl,
           lastRunNumber: Math.max($.model.lastRunNumber, runNumber),
+          lastRunStatus: st,
           statusText,
           polling: isNewCompleted || isInitialCompleted ? false : $.model.polling,
           pollAttempts: isNewCompleted || isInitialCompleted ? 0 : $.model.pollAttempts,
@@ -836,14 +861,11 @@ export const OryxTab = Html.component({
                 .class(model.oryxVerClass)
                 .attr("title", model.oryxVerTitle)
                 .children(model.oryxVer),
-              h.span.attr("id", "qmkRevBadge").class(model.qmkRevClass).children(model.qmkRevText),
-              model.kbSyncText
-                ? h.span
-                    .attr("id", "kbSyncBadge")
-                    .class(model.kbSyncClass)
-                    .attr("title", model.kbSyncTitle)
-                    .children(model.kbSyncText)
-                : null,
+              h.span
+                .attr("id", "qmkRevBadge")
+                .class(model.qmkRevClass)
+                .attr("title", model.qmkRevTitle)
+                .children(model.qmkRevText),
               h.span.attr("id", "oryxRunBadge").class(model.runBadgeClass).children(model.runBadgeText)
             )
           ),
