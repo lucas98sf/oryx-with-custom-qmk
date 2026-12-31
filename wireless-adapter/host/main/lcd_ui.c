@@ -514,6 +514,10 @@ static void lcd_redraw_hud_locked(void)
         char ver_buf[36];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s QMK:%s", s_kb_oryx, s_kb_qmk);
         lcd_draw_text(55, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
+    } else if (s_kb_qmk[0]) {
+        char ver_buf[28];
+        snprintf(ver_buf, sizeof(ver_buf), "QMK:%s", s_kb_qmk);
+        lcd_draw_text(55, BOT_BAR_Y + 6, ver_buf, 1, c_green, c_bg);
     } else if (s_kb_oryx[0]) {
         char ver_buf[28];
         snprintf(ver_buf, sizeof(ver_buf), "ORX:%s", s_kb_oryx);
@@ -748,7 +752,7 @@ static void lcd_parse_kb_version_locked(const char *ver_str)
     if (!ver_str || !ver_str[0]) {
         return;
     }
-    /* Expected format: "WAZaM/wOW653", "WAZaM/wOW653+444605", or "v42+#27" */
+    /* Expected format: "#42", "WAZaM/wOW653", "WAZaM/wOW653+444605", or "v42+#27" */
     const char *slash = strchr(ver_str, '/');
     const char *rev = slash ? (slash + 1) : ver_str;
     const char *plus = strchr(rev, '+');
@@ -758,6 +762,8 @@ static void lcd_parse_kb_version_locked(const char *ver_str)
         memcpy(s_kb_oryx, rev, olen);
         s_kb_oryx[olen] = '\0';
         snprintf(s_kb_qmk, sizeof(s_kb_qmk), "%.6s", plus + 1);
+    } else if (rev[0] == '#') {
+        snprintf(s_kb_qmk, sizeof(s_kb_qmk), "%.8s", rev);
     } else {
         snprintf(s_kb_oryx, sizeof(s_kb_oryx), "%.8s", rev);
     }

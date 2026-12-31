@@ -50,6 +50,7 @@ export const HidStateSchema = Schema.Struct({
   buttonText: Schema.String,
   protocolVer: Schema.Number,
   flashKb: Schema.Number,
+  fwLabel: Schema.String,
   activeSlotCount: Schema.Number,
   slotMaxNotes: Schema.Number,
   slots: Schema.Array(SlotInfoSchema),
@@ -76,6 +77,7 @@ export const initialHidState: HidState = {
   buttonText: "CONNECT WEB-HID",
   protocolVer: 0,
   flashKb: 0,
+  fwLabel: "",
   activeSlotCount: MAX_SLOTS_UI,
   slotMaxNotes: SLOT_MAX_NOTES_DEFAULT,
   slots: makeEmptySlots(),
@@ -281,6 +283,7 @@ export const MoonlanderHidLive = Layer.effect(
         connected: true,
         protocolVer: 0,
         flashKb: 0,
+        fwLabel: "",
         statusText: `Connected: ${dev.productName || "ZSA Keyboard"} (pinging...)`,
         badgeClass: "warn",
         buttonText: "RECONNECT MOONLANDER",
@@ -294,6 +297,10 @@ export const MoonlanderHidLive = Layer.effect(
           clearPingTimers();
           const protoVer = data[3];
           const maxNotes = data[7] | (data[8] << 8);
+          let fwLabel = "";
+          for (let k = 15; k < Math.min(31, data.length) && data[k] >= 0x20 && data[k] <= 0x7e; k++) {
+            fwLabel += String.fromCharCode(data[k]);
+          }
           if (protoVer >= 3 && data.length >= 15) {
             const count = Math.min(MAX_SLOTS_UI, data[9] || 10);
             const flashKb = data[10] | (data[11] << 8);
@@ -302,6 +309,7 @@ export const MoonlanderHidLive = Layer.effect(
               connected: true,
               protocolVer: protoVer,
               flashKb,
+              fwLabel,
               activeSlotCount: count,
               slotMaxNotes: maxSlotNotes,
               statusText: `Moonlander Ready (v${protoVer}, ${flashKb}KB Flash, ${count} Slots)`,
@@ -316,6 +324,7 @@ export const MoonlanderHidLive = Layer.effect(
               connected: true,
               protocolVer: protoVer,
               flashKb,
+              fwLabel,
               activeSlotCount: 4,
               slotMaxNotes: maxSlotNotes,
               statusText: `Moonlander Ready (v2, ${flashKb}KB Flash, 4 Slots)`,
@@ -328,6 +337,7 @@ export const MoonlanderHidLive = Layer.effect(
               connected: true,
               protocolVer: protoVer,
               flashKb: 0,
+              fwLabel,
               activeSlotCount: 0,
               statusText: `Moonlander Ready (v${protoVer}, ${maxNotes}-note RAM)`,
               badgeClass: "ok",

@@ -1,5 +1,5 @@
 // Effect + effect/ui Oryx layout & custom QMK CI build/DFU flash pipeline
-import { Cause, Data, Effect, Layer, Queue, Schema, Stream } from "effect";
+import { Cause, Context, Data, Effect, Layer, Queue, Schema, Stream } from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import { MoonlanderHidService } from "./moonlander-hid";
@@ -23,8 +23,55 @@ const WORKFLOW_URL =
   "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml";
 const ACTIONS_PAGE_URL =
   "https://github.com/lucas98sf/oryx-with-custom-qmk/actions/workflows/fetch-and-build-layout.yml";
-const ORYX_COMMITS_URL =
-  "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/commits?sha=oryx&per_page=1";
+const CONFIG_H_URL =
+  "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/contents/WAZaM/config.h";
+
+function parseQmkBuildNumber(fwLabel: string): number {
+  const m = fwLabel.match(/#(\d+)/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function computeSyncBadge(
+  kbConnected: boolean,
+  kbFwLabel: string,
+  latestSuccessRun: number,
+  syncedSerial: string
+): { readonly text: string; readonly cls: string; readonly title: string } {
+  const kbBuild = parseQmkBuildNumber(kbFwLabel);
+  if (kbConnected && kbBuild > 0 && latestSuccessRun > 0) {
+    if (kbBuild >= latestSuccessRun) {
+      return {
+        text: `KB: #${kbBuild} SYNCED`,
+        cls: "badge ok",
+        title: `Keyboard firmware (#${kbBuild}) matches latest CI build (#${latestSuccessRun})${syncedSerial ? ` (${syncedSerial})` : ""}`,
+      };
+    }
+    return {
+      text: `KB: #${kbBuild} \u2192 #${latestSuccessRun}`,
+      cls: "badge warn",
+      title: `Keyboard is on #${kbBuild}; CI build #${latestSuccessRun} is ready to flash`,
+    };
+  }
+  if (kbConnected && kbBuild > 0) {
+    return {
+      text: `KB: #${kbBuild}`,
+      cls: "badge ok",
+      title: `Keyboard firmware build #${kbBuild}`,
+    };
+  }
+  if (syncedSerial) {
+    return {
+      text: "ORYX: SYNCED",
+      cls: "badge ok",
+      title: `Last Oryx revision synced to main: ${syncedSerial}`,
+    };
+  }
+  return {
+    text: "ORYX: --",
+    cls: "badge",
+    title: "Refresh or connect keyboard via WebHID to check firmware sync",
+  };
+}
 
 function readInitialZoom(): number {
   try {
@@ -163,14 +210,19 @@ const OryxProps = Schema.Struct({
 
 const OryxModel = Schema.Struct({
   zoom: Schema.Number,
+  syncedSerial: Schema.String,
+  kbConnected: Schema.Boolean,
+  kbFwLabel: Schema.String,
   oryxVer: Schema.String,
   oryxVerClass: Schema.String,
+  oryxVerTitle: Schema.String,
   qmkRevText: Schema.String,
   qmkRevClass: Schema.String,
   runBadgeText: Schema.String,
   runBadgeClass: Schema.String,
   runUrl: Schema.String,
   lastRunNumber: Schema.Number,
+  latestSuccessRun: Schema.Number,
   statusText: Schema.String,
   ghToken: Schema.String,
   dfuProgressPct: Schema.Number,
@@ -186,13 +238,15 @@ const OryxModel = Schema.Struct({
 
 const OryxMessage = UiSchema.TaggedEnum({
   BecameVisible: {},
+  HidSynced: { connected: Schema.Boolean, fwLabel: Schema.String },
   ZoomChanged: { value: Schema.String },
   TokenChanged: { value: Schema.String },
   ClickedRefresh: {},
   PollTick: {},
   RunsRefreshed: {
-    oryxVer: Schema.optional(Schema.String),
+    syncedSerial: Schema.optional(Schema.String),
     runNumber: Schema.Number,
+    latestSuccessRun: Schema.Number,
     status: Schema.String,
     conclusion: Schema.String,
     updatedAt: Schema.String,
@@ -249,25 +303,29 @@ class RefreshOryxRunsCmd extends Command.Service<RefreshOryxRunsCmd>()("studio/R
     Effect.tryPromise({
       try: async () => {
         const hdrs = ghHeaders(token);
-        let oryxVer: string | undefined;
+        let syncedSerial: string | undefined;
         try {
-          const cRes = await fetch(ORYX_COMMITS_URL, { headers: hdrs });
+          const cRes = await fetch(CONFIG_H_URL, {
+            headers: { ...hdrs, Accept: "application/vnd.github.raw+json" },
+          });
           if (cRes.ok) {
-            const link = cRes.headers.get("Link") || "";
-            const m = link.match(/page=(\d+)>;\s*rel="last"/);
-            const commits = m ? parseInt(m[1], 10) : 1;
-            oryxVer = `ORYX: v${commits + 36}`;
+            const cfgText = await cRes.text();
+            const sm = cfgText.match(/#define\s+SERIAL_NUMBER\s+"([^"]+)"/);
+            if (sm) syncedSerial = sm[1];
           }
         } catch {}
 
-        const r = await fetch(`${WORKFLOW_URL}/runs?per_page=1`, { headers: hdrs });
+        const r = await fetch(`${WORKFLOW_URL}/runs?per_page=10`, { headers: hdrs });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const data = (await r.json()) as { workflow_runs?: GitHubRun[] };
-        const run = data.workflow_runs?.[0];
+        const runs = data.workflow_runs || [];
+        const run = runs[0];
+        const latestSuccess = runs.find((x) => x.status === "completed" && x.conclusion === "success");
         if (!run) {
           return OryxMessage.RunsRefreshed({
-            oryxVer,
+            syncedSerial,
             runNumber: 0,
+            latestSuccessRun: 0,
             status: "",
             conclusion: "",
             updatedAt: "",
@@ -276,8 +334,9 @@ class RefreshOryxRunsCmd extends Command.Service<RefreshOryxRunsCmd>()("studio/R
           });
         }
         return OryxMessage.RunsRefreshed({
-          oryxVer,
+          syncedSerial,
           runNumber: run.run_number,
+          latestSuccessRun: latestSuccess ? latestSuccess.run_number : 0,
           status: run.status,
           conclusion: run.conclusion || "",
           updatedAt: run.updated_at,
@@ -547,6 +606,23 @@ class FlashLocalBinCmd extends Command.Service<FlashLocalBinCmd>()("studio/Flash
   );
 }
 
+class OryxHidSub extends Context.Service<
+  OryxHidSub,
+  { readonly stream: Stream.Stream<{ readonly connected: boolean; readonly fwLabel: string }> }
+>()("studio/OryxHidSub") {}
+
+const OryxHidSubLive = Layer.effect(
+  OryxHidSub,
+  Effect.gen(function* () {
+    const hid = yield* MoonlanderHidService;
+    return {
+      stream: hid.stateStream.pipe(
+        Stream.map((s) => ({ connected: s.connected, fwLabel: s.fwLabel }))
+      ),
+    };
+  })
+);
+
 // --- Component ---
 export const OryxTab = Html.component({
   name: "OryxTab",
@@ -556,14 +632,19 @@ export const OryxTab = Html.component({
 }).make({
   init: () => ({
     zoom: readInitialZoom(),
+    syncedSerial: "",
+    kbConnected: false,
+    kbFwLabel: "",
     oryxVer: "ORYX: --",
     oryxVerClass: "badge",
+    oryxVerTitle: "Refresh or connect keyboard via WebHID to check firmware sync",
     qmkRevText: "QMK: --",
     qmkRevClass: "badge",
     runBadgeText: "CHECKING...",
     runBadgeClass: "badge",
     runUrl: ACTIONS_PAGE_URL,
     lastRunNumber: 0,
+    latestSuccessRun: 0,
     statusText: "Edit in Oryx below, save/compile, then run 1. Build Firmware → 2. Flash Keyboard (DFU) preserving Jukebox slots.",
     ghToken: readInitialToken(),
     dfuProgressPct: 0,
@@ -578,6 +659,13 @@ export const OryxTab = Html.component({
   }),
 
   subscriptions: ({ model, props }) => [
+    Subscription.make("oryx-hid", [], () =>
+      Stream.unwrap(
+        Effect.map(OryxHidSub, (s) =>
+          s.stream.pipe(Stream.map(({ connected, fwLabel }) => OryxMessage.HidSynced({ connected, fwLabel })))
+        )
+      )
+    ),
     props.visible &&
       !model.iframeLoaded &&
       Subscription.make("oryx-activate", Stream.make(OryxMessage.BecameVisible())),
@@ -589,6 +677,17 @@ export const OryxTab = Html.component({
     OryxMessage.match(message, {
       BecameVisible: () =>
         $.set({ ...$.model, iframeLoaded: true }).run(RefreshOryxRunsCmd.make({ token: $.model.ghToken })),
+      HidSynced: ({ connected, fwLabel }) => {
+        const b = computeSyncBadge(connected, fwLabel, $.model.latestSuccessRun, $.model.syncedSerial);
+        return {
+          ...$.model,
+          kbConnected: connected,
+          kbFwLabel: fwLabel,
+          oryxVer: b.text,
+          oryxVerClass: b.cls,
+          oryxVerTitle: b.title,
+        };
+      },
       ZoomChanged: ({ value }) => {
         const clamped = Math.max(55, Math.min(100, parseInt(value, 10) || 85));
         return $.set({ ...$.model, zoom: clamped }).run(SaveZoomCmd.make({ zoom: clamped }));
@@ -602,12 +701,18 @@ export const OryxTab = Html.component({
         if (attempts >= 40) return { ...$.model, polling: false, pollAttempts: 0 };
         return $.set({ ...$.model, pollAttempts: attempts }).run(RefreshOryxRunsCmd.make({ token: $.model.ghToken }));
       },
-      RunsRefreshed: ({ oryxVer, runNumber, status, conclusion, updatedAt, runUrl, found }) => {
+      RunsRefreshed: ({ syncedSerial, runNumber, latestSuccessRun, status, conclusion, updatedAt, runUrl, found }) => {
+        const nextSerial = syncedSerial ?? $.model.syncedSerial;
+        const nextSuccess = latestSuccessRun || $.model.latestSuccessRun;
+        const syncBadge = computeSyncBadge($.model.kbConnected, $.model.kbFwLabel, nextSuccess, nextSerial);
         if (!found) {
           return {
             ...$.model,
-            oryxVer: oryxVer ?? $.model.oryxVer,
-            oryxVerClass: oryxVer ? "badge ok" : $.model.oryxVerClass,
+            syncedSerial: nextSerial,
+            latestSuccessRun: nextSuccess,
+            oryxVer: syncBadge.text,
+            oryxVerClass: syncBadge.cls,
+            oryxVerTitle: syncBadge.title,
             runBadgeText: "NO RUNS",
           };
         }
@@ -627,8 +732,11 @@ export const OryxTab = Html.component({
           $.model.pollAttempts > 2;
         return {
           ...$.model,
-          oryxVer: oryxVer ?? $.model.oryxVer,
-          oryxVerClass: oryxVer ? "badge ok" : $.model.oryxVerClass,
+          syncedSerial: nextSerial,
+          latestSuccessRun: nextSuccess,
+          oryxVer: syncBadge.text,
+          oryxVerClass: syncBadge.cls,
+          oryxVerTitle: syncBadge.title,
           qmkRevText: `QMK: #${runNumber}`,
           qmkRevClass: `badge ${st === "success" ? "ok" : "warn"}`,
           runBadgeText: `BUILD: ${st.toUpperCase()}`,
@@ -695,7 +803,11 @@ export const OryxTab = Html.component({
           h.h2.children(
             h.span.children("01 // ORYX LAYOUT (", h.code.children("WAZaM"), ") & CUSTOM QMK PIPELINE"),
             h.div.class("btn-row").children(
-              h.span.attr("id", "oryxRevBadge").class(model.oryxVerClass).children(model.oryxVer),
+              h.span
+                .attr("id", "oryxRevBadge")
+                .class(model.oryxVerClass)
+                .attr("title", model.oryxVerTitle)
+                .children(model.oryxVer),
               h.span.attr("id", "qmkRevBadge").class(model.qmkRevClass).children(model.qmkRevText),
               h.span.attr("id", "oryxRunBadge").class(model.runBadgeClass).children(model.runBadgeText)
             )
@@ -776,5 +888,6 @@ export const OryxTabCommandsLive = Layer.mergeAll(
   TriggerOryxBuildCmd.layer,
   DownloadKeymappCmd.layer,
   FlashCiDfuCmd.layer,
-  FlashLocalBinCmd.layer
+  FlashLocalBinCmd.layer,
+  OryxHidSubLive
 );
