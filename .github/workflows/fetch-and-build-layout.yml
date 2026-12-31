@@ -73,16 +73,29 @@ jobs:
 
       - name: Merge Oryx with custom QMK (zero-conflict patcher)
         run: |
-          git fetch origin main
-          git checkout -B main origin/main
-          git merge --no-commit -s ours oryx || true
-          git checkout oryx -- "${{ github.event.inputs.layout_id }}/keymap.c" "${{ github.event.inputs.layout_id }}/config.h" "${{ github.event.inputs.layout_id }}/rules.mk"
-          python3 scripts/apply_custom_qmk.py "${{ github.event.inputs.layout_id }}"
-          git add "${{ github.event.inputs.layout_id }}"
-          if ! git diff --cached --quiet; then
-            git commit -m "merge: sync Oryx layout and re-apply custom QMK hooks"
-            git pull --rebase origin main
-            git push
+          sync_oryx() {
+            git fetch origin main
+            git checkout -B main origin/main
+            git merge --no-commit -s ours oryx || true
+            git checkout oryx -- "${{ github.event.inputs.layout_id }}/keymap.c" "${{ github.event.inputs.layout_id }}/config.h" "${{ github.event.inputs.layout_id }}/rules.mk"
+            python3 scripts/apply_custom_qmk.py "${{ github.event.inputs.layout_id }}"
+            git add "${{ github.event.inputs.layout_id }}"
+            if ! git diff --cached --quiet || [ -f .git/MERGE_HEAD ]; then
+              git commit -m "merge: sync Oryx layout and re-apply custom QMK hooks"
+              COMMITTED=1
+            else
+              COMMITTED=0
+            fi
+          }
+          COMMITTED=0
+          sync_oryx
+          if [ "$COMMITTED" -eq 1 ]; then
+            if ! git push; then
+              sync_oryx
+              if [ "$COMMITTED" -eq 1 ]; then
+                git push
+              fi
+            fi
           else
             echo "Already up to date"
           fi
@@ -131,8 +144,7 @@ jobs:
           git add qmk_firmware
           if ! git diff --cached --quiet; then
             git commit -m "✨(qmk): Update firmware"
-            git pull --rebase origin main
-            git push
+            git push || (git pull --rebase=merges origin main && git push)
           else
             echo "No QMK change"
           fi
