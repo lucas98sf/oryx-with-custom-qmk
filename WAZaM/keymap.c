@@ -21,7 +21,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     KC_TAB,         KC_Q,           KC_W,           KC_E,           KC_R,           KC_T,           KC_DOWN,                                        KC_MINUS,       KC_Y,           KC_U,           KC_I,           KC_O,           KC_P,           KC_QUOTE,       
     KC_BSPC,        KC_A,           KC_S,           KC_D,           KC_F,           KC_G,           KC_ENTER,                                                                       KC_DELETE,      KC_H,           KC_J,           KC_K,           KC_L,           KC_SCLN,        KC_ENTER,       
     KC_LEFT_SHIFT,  KC_Z,           KC_X,           KC_C,           KC_V,           KC_B,                                           KC_N,           KC_M,           KC_COMMA,       KC_DOT,         KC_SLASH,       KC_GRAVE,       
-    KC_LEFT_CTRL,   KC_LEFT_GUI,    KC_LEFT_ALT,    KC_LEFT,        KC_RIGHT,       TG(3),                                                                                                          TG(2),          KC_LBRC,        KC_RBRC,        KC_HOME,        KC_END,         KC_BSLS,        
+    KC_LEFT_CTRL,   KC_LEFT_GUI,    KC_LEFT_ALT,    KC_LEFT,        KC_RIGHT,       TG(3),                                                                                                          MO(2),          KC_LBRC,        KC_RBRC,        KC_HOME,        KC_END,         KC_BSLS,        
     KC_SPACE,       KC_SCRL,        MO(1),                          MO(1),          KC_RIGHT_CTRL,  KC_RIGHT_SHIFT
   ),
   [1] = LAYOUT_moonlander(
@@ -59,10 +59,10 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 };
 
 
-const uint16_t PROGMEM combo0[] = { TG(3), TG(2), COMBO_END};
+const uint16_t PROGMEM combo0[] = { TG(3), KC_LEFT_CTRL, COMBO_END};
 
 combo_t key_combos[COMBO_COUNT] = {
-    COMBO(combo0, TG(4)),
+    COMBO(combo0, TG(1)),
 };
 
 
