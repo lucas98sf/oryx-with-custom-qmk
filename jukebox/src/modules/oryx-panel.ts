@@ -256,7 +256,7 @@ class RefreshOryxRunsCmd extends Command.Service<RefreshOryxRunsCmd>()("studio/R
             const link = cRes.headers.get("Link") || "";
             const m = link.match(/page=(\d+)>;\s*rel="last"/);
             const commits = m ? parseInt(m[1], 10) : 1;
-            oryxVer = `ORYX: v${commits + 33}`;
+            oryxVer = `ORYX: v${commits + 36}`;
           }
         } catch {}
 
