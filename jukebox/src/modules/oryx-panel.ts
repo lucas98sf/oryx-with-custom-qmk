@@ -26,16 +26,42 @@ const ACTIONS_PAGE_URL =
 const CONFIG_H_URL =
   "https://api.github.com/repos/lucas98sf/oryx-with-custom-qmk/contents/WAZaM/config.h";
 
+function extractOryxHash(serial: string): string {
+  const s = serial.trim();
+  if (!s) return "";
+  const slash = s.indexOf("/");
+  return slash >= 0 ? s.slice(slash + 1) : s;
+}
+
 function parseQmkBuildNumber(fwLabel: string): number {
   const m = fwLabel.match(/#(\d+)/);
   return m ? parseInt(m[1], 10) : 0;
 }
 
-function computeSyncBadge(
+function computeOryxBadge(syncedSerial: string): {
+  readonly text: string;
+  readonly cls: string;
+  readonly title: string;
+} {
+  const hash = extractOryxHash(syncedSerial);
+  if (hash) {
+    return {
+      text: `ORYX: ${hash}`,
+      cls: "badge ok",
+      title: `Last Oryx revision synced to main: ${syncedSerial}`,
+    };
+  }
+  return {
+    text: "ORYX: --",
+    cls: "badge",
+    title: "Oryx revision hash from WAZaM/config.h",
+  };
+}
+
+function computeKbSyncBadge(
   kbConnected: boolean,
   kbFwLabel: string,
-  latestSuccessRun: number,
-  syncedSerial: string
+  latestSuccessRun: number
 ): { readonly text: string; readonly cls: string; readonly title: string } {
   const kbBuild = parseQmkBuildNumber(kbFwLabel);
   if (kbConnected && kbBuild > 0 && latestSuccessRun > 0) {
@@ -43,7 +69,7 @@ function computeSyncBadge(
       return {
         text: `KB: #${kbBuild} SYNCED`,
         cls: "badge ok",
-        title: `Keyboard firmware (#${kbBuild}) matches latest CI build (#${latestSuccessRun})${syncedSerial ? ` (${syncedSerial})` : ""}`,
+        title: `Keyboard firmware (#${kbBuild}) matches latest CI build (#${latestSuccessRun})`,
       };
     }
     return {
@@ -59,18 +85,7 @@ function computeSyncBadge(
       title: `Keyboard firmware build #${kbBuild}`,
     };
   }
-  if (syncedSerial) {
-    return {
-      text: "ORYX: SYNCED",
-      cls: "badge ok",
-      title: `Last Oryx revision synced to main: ${syncedSerial}`,
-    };
-  }
-  return {
-    text: "ORYX: --",
-    cls: "badge",
-    title: "Refresh or connect keyboard via WebHID to check firmware sync",
-  };
+  return { text: "", cls: "badge", title: "" };
 }
 
 function readInitialZoom(): number {
@@ -216,6 +231,9 @@ const OryxModel = Schema.Struct({
   oryxVer: Schema.String,
   oryxVerClass: Schema.String,
   oryxVerTitle: Schema.String,
+  kbSyncText: Schema.String,
+  kbSyncClass: Schema.String,
+  kbSyncTitle: Schema.String,
   qmkRevText: Schema.String,
   qmkRevClass: Schema.String,
   runBadgeText: Schema.String,
@@ -637,7 +655,10 @@ export const OryxTab = Html.component({
     kbFwLabel: "",
     oryxVer: "ORYX: --",
     oryxVerClass: "badge",
-    oryxVerTitle: "Refresh or connect keyboard via WebHID to check firmware sync",
+    oryxVerTitle: "Oryx revision hash from WAZaM/config.h",
+    kbSyncText: "",
+    kbSyncClass: "badge",
+    kbSyncTitle: "",
     qmkRevText: "QMK: --",
     qmkRevClass: "badge",
     runBadgeText: "CHECKING...",
@@ -678,14 +699,14 @@ export const OryxTab = Html.component({
       BecameVisible: () =>
         $.set({ ...$.model, iframeLoaded: true }).run(RefreshOryxRunsCmd.make({ token: $.model.ghToken })),
       HidSynced: ({ connected, fwLabel }) => {
-        const b = computeSyncBadge(connected, fwLabel, $.model.latestSuccessRun, $.model.syncedSerial);
+        const kb = computeKbSyncBadge(connected, fwLabel, $.model.latestSuccessRun);
         return {
           ...$.model,
           kbConnected: connected,
           kbFwLabel: fwLabel,
-          oryxVer: b.text,
-          oryxVerClass: b.cls,
-          oryxVerTitle: b.title,
+          kbSyncText: kb.text,
+          kbSyncClass: kb.cls,
+          kbSyncTitle: kb.title,
         };
       },
       ZoomChanged: ({ value }) => {
@@ -704,15 +725,19 @@ export const OryxTab = Html.component({
       RunsRefreshed: ({ syncedSerial, runNumber, latestSuccessRun, status, conclusion, updatedAt, runUrl, found }) => {
         const nextSerial = syncedSerial ?? $.model.syncedSerial;
         const nextSuccess = latestSuccessRun || $.model.latestSuccessRun;
-        const syncBadge = computeSyncBadge($.model.kbConnected, $.model.kbFwLabel, nextSuccess, nextSerial);
+        const oryxBadge = computeOryxBadge(nextSerial);
+        const kbBadge = computeKbSyncBadge($.model.kbConnected, $.model.kbFwLabel, nextSuccess);
         if (!found) {
           return {
             ...$.model,
             syncedSerial: nextSerial,
             latestSuccessRun: nextSuccess,
-            oryxVer: syncBadge.text,
-            oryxVerClass: syncBadge.cls,
-            oryxVerTitle: syncBadge.title,
+            oryxVer: oryxBadge.text,
+            oryxVerClass: oryxBadge.cls,
+            oryxVerTitle: oryxBadge.title,
+            kbSyncText: kbBadge.text,
+            kbSyncClass: kbBadge.cls,
+            kbSyncTitle: kbBadge.title,
             runBadgeText: "NO RUNS",
           };
         }
@@ -734,9 +759,12 @@ export const OryxTab = Html.component({
           ...$.model,
           syncedSerial: nextSerial,
           latestSuccessRun: nextSuccess,
-          oryxVer: syncBadge.text,
-          oryxVerClass: syncBadge.cls,
-          oryxVerTitle: syncBadge.title,
+          oryxVer: oryxBadge.text,
+          oryxVerClass: oryxBadge.cls,
+          oryxVerTitle: oryxBadge.title,
+          kbSyncText: kbBadge.text,
+          kbSyncClass: kbBadge.cls,
+          kbSyncTitle: kbBadge.title,
           qmkRevText: `QMK: #${runNumber}`,
           qmkRevClass: `badge ${st === "success" ? "ok" : "warn"}`,
           runBadgeText: `BUILD: ${st.toUpperCase()}`,
@@ -809,6 +837,13 @@ export const OryxTab = Html.component({
                 .attr("title", model.oryxVerTitle)
                 .children(model.oryxVer),
               h.span.attr("id", "qmkRevBadge").class(model.qmkRevClass).children(model.qmkRevText),
+              model.kbSyncText
+                ? h.span
+                    .attr("id", "kbSyncBadge")
+                    .class(model.kbSyncClass)
+                    .attr("title", model.kbSyncTitle)
+                    .children(model.kbSyncText)
+                : null,
               h.span.attr("id", "oryxRunBadge").class(model.runBadgeClass).children(model.runBadgeText)
             )
           ),
