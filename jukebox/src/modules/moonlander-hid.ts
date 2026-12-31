@@ -144,7 +144,7 @@ export const MoonlanderHidLive = Layer.effect(
       reject: (e: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     } | null = null;
-    let pendingBootloaderAck: { resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+    let pendingBootloaderAck: { resolve: (acked: boolean) => void; timer: ReturnType<typeof setTimeout> } | null = null;
     let slotRefreshGen = 0;
 
     function emit(patch: Partial<HidState>): void {
@@ -187,7 +187,7 @@ export const MoonlanderHidLive = Layer.effect(
         const req = pendingBootloaderAck;
         pendingBootloaderAck = null;
         clearTimeout(req.timer);
-        req.resolve();
+        req.resolve(false);
       }
     }
 
@@ -408,7 +408,7 @@ export const MoonlanderHidLive = Layer.effect(
             const req = pendingBootloaderAck;
             pendingBootloaderAck = null;
             clearTimeout(req.timer);
-            req.resolve();
+            req.resolve(true);
           }
         }
       };
@@ -513,9 +513,28 @@ export const MoonlanderHidLive = Layer.effect(
               throw new HidError({ message: "WebHID requires Chrome or Edge." });
             }
             if (hidDevice && hidDevice.opened && state.protocolVer > 0) {
-              await sendRawPacket(CMD_PING);
-              void refreshAllSlotsAsync();
-              return;
+              const curDev = hidDevice;
+              const prevProto = state.protocolVer;
+              emit({ protocolVer: 0 });
+              const sent = await sendRawPacket(CMD_PING);
+              if (sent) {
+                const deadline = Date.now() + 850;
+                while (Date.now() < deadline && state.protocolVer === 0 && hidDevice === curDev) {
+                  await new Promise((r) => setTimeout(r, 50));
+                }
+                if (state.protocolVer > 0 && hidDevice === curDev) {
+                  void refreshAllSlotsAsync();
+                  return;
+                }
+              }
+              // Stale handle (e.g. wireless dongle with keyboard unplugged) — drop it so picker can select wired Moonlander
+              if (hidDevice === curDev && state.protocolVer === 0) {
+                emit({ protocolVer: prevProto });
+                try {
+                  await curDev.close();
+                } catch {}
+                setDisconnected();
+              }
             }
             if (hidDevice && hidDevice.opened) {
               try {
@@ -823,16 +842,16 @@ export const MoonlanderHidLive = Layer.effect(
       rebootToBootloader: () =>
         Effect.tryPromise({
           try: async () => {
-            const sendBootloaderToCurrent = async () => {
-              const ackPromise = new Promise<void>((resolve) => {
+            const sendBootloaderToCurrent = async (): Promise<boolean> => {
+              const ackPromise = new Promise<boolean>((resolve) => {
                 if (pendingBootloaderAck) {
                   clearTimeout(pendingBootloaderAck.timer);
-                  pendingBootloaderAck.resolve();
+                  pendingBootloaderAck.resolve(false);
                 }
                 const timer = setTimeout(() => {
                   pendingBootloaderAck = null;
-                  resolve();
-                }, 600);
+                  resolve(false);
+                }, 700);
                 pendingBootloaderAck = { resolve, timer };
               });
               const sent = await sendRawPacket(CMD_BOOTLOADER, [0xb0, 0x07]);
@@ -843,12 +862,19 @@ export const MoonlanderHidLive = Layer.effect(
                 }
                 return false;
               }
-              await ackPromise;
-              return true;
+              return await ackPromise;
             };
 
             if (hidDevice && hidDevice.opened && state.protocolVer >= 6) {
-              return await sendBootloaderToCurrent();
+              const acked = await sendBootloaderToCurrent();
+              if (acked) {
+                // Keyboard is rebooting into STM32 DFU — drop stale HID state immediately so next click won't re-trigger reboot.
+                try {
+                  await hidDevice.close();
+                } catch {}
+                setDisconnected();
+                return true;
+              }
             }
 
             if (typeof navigator === "undefined" || !navigator.hid) return false;
@@ -876,24 +902,38 @@ export const MoonlanderHidLive = Layer.effect(
                   });
                 });
                 if (protoVer >= 6) {
-                  await new Promise<void>((resolve) => {
-                    const timer = setTimeout(resolve, 600);
+                  const acked = await new Promise<boolean>((resolve) => {
+                    const timer = setTimeout(() => resolve(false), 700);
                     cand.oninputreport = (ev: HIDInputReportEvent) => {
                       const data = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
                       if (data.length >= 4 && data[0] === MAGIC_0 && data[1] === MAGIC_1 && data[2] === 0x8d) {
                         clearTimeout(timer);
-                        resolve();
+                        resolve(true);
                       }
                     };
                     void cand.sendReport(0, makePacket(CMD_BOOTLOADER, [0xb0, 0x07]).slice()).catch(() => {
                       clearTimeout(timer);
-                      resolve();
+                      resolve(false);
                     });
                   });
-                  return true;
+                  await cand.close().catch(() => {});
+                  if (acked) {
+                    if (hidDevice && hidDevice.opened) {
+                      await hidDevice.close().catch(() => {});
+                    }
+                    setDisconnected();
+                    return true;
+                  }
+                } else {
+                  await cand.close().catch(() => {});
                 }
-                await cand.close().catch(() => {});
               } catch {}
+            }
+
+            // No authorized HID device ACKed bootloader reboot — clear stale handle (e.g. Dongle with keyboard unplugged).
+            if (hidDevice && hidDevice.opened) {
+              await hidDevice.close().catch(() => {});
+              setDisconnected();
             }
             return false;
           },

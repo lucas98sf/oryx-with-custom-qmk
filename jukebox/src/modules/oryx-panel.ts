@@ -91,6 +91,8 @@ async function extractFirstBinFromZip(zipBuffer: ArrayBuffer): Promise<{ name: s
   throw new Error("No .bin file found inside artifact ZIP");
 }
 
+let skipAutoRebootUntilMs = 0;
+
 function acquireDfuWithAutoReboot(
   dfu: WebUsbDfuService["Service"],
   hid: MoonlanderHidService["Service"],
@@ -101,15 +103,31 @@ function acquireDfuWithAutoReboot(
     const flashKb = fw.flashKb || undefined;
     const existing = yield* dfu.findAuthorized();
     if (existing) {
+      skipAutoRebootUntilMs = 0;
       onStatus("Using previously authorized STM32 DFU bootloader (VID 0x0483 / PID 0xDF11).");
       return { device: existing, flashKb };
     }
-    if (fw.connected && fw.protocolVer >= 6) {
+    const canAutoReboot = fw.connected && fw.protocolVer >= 6 && Date.now() >= skipAutoRebootUntilMs;
+    if (canAutoReboot) {
       onStatus("REBOOTING MOONLANDER INTO STM32 DFU BOOTLOADER (NO PAPERCLIP)...");
-      yield* hid.rebootToBootloader();
-      const rebooted = yield* dfu.waitForAuthorized(4500);
-      if (rebooted) return { device: rebooted, flashKb };
+      const acked = yield* hid.rebootToBootloader();
+      if (!acked) {
+        skipAutoRebootUntilMs = Date.now() + 25000;
+        return yield* Effect.fail(
+          new GitHubApiError({
+            message:
+              "Auto-DFU got no reply from a wired v6 Moonlander (WebHID may be attached to the Wireless Dongle). Click CONNECT WEB-HID to pick the wired USB-C Moonlander, or poke Reset once and click 2. FLASH KEYBOARD (DFU) again.",
+          })
+        );
+      }
+      const rebooted = yield* dfu.waitForAuthorized(3500);
+      if (rebooted) {
+        skipAutoRebootUntilMs = 0;
+        return { device: rebooted, flashKb };
+      }
+      skipAutoRebootUntilMs = Date.now() + 25000;
       const picked = yield* dfu.requestDevice(onStatus).pipe(
+        Effect.tap(() => Effect.sync(() => { skipAutoRebootUntilMs = 0; })),
         Effect.mapError((err) => {
           const isSecurity = err.cause instanceof DOMException && err.cause.name === "SecurityError";
           return new GitHubApiError({
@@ -121,7 +139,10 @@ function acquireDfuWithAutoReboot(
       );
       return { device: picked, flashKb };
     }
-    if (fw.connected && fw.protocolVer < 6) {
+    if (Date.now() < skipAutoRebootUntilMs) {
+      skipAutoRebootUntilMs = 0;
+      onStatus("Opening STM32 BOOTLOADER picker — select STM32 BOOTLOADER to start flashing.");
+    } else if (fw.connected && fw.protocolVer < 6) {
       onStatus(`Keyboard is on Jukebox v${fw.protocolVer} (auto-DFU requires v6) — poke Reset pinhole once, then select STM32 BOOTLOADER.`);
     } else {
       onStatus("Requesting STM32 DFU bootloader — plug Moonlander directly via USB-C (not wireless) & connect WebHID (v6) for auto-reboot, or poke Reset.");
