@@ -14,7 +14,7 @@ static const char *TAG = "usb_hid_host";
 typedef enum {
     IFACE_KIND_KBD          = 1,
     IFACE_KIND_MOUSE        = 2,
-    IFACE_KIND_SHARED_MOUSE = 3, /* QMK Shared EP: Report ID 0x02 = Mouse */
+    IFACE_KIND_SHARED_MOUSE = 3, /* QMK Shared EP: ID 0x02=Mouse, ID 0x04=Consumer */
 } iface_kind_t;
 
 typedef enum {
@@ -168,8 +168,8 @@ static void hid_host_interface_callback(hid_host_device_handle_t hid_device_hand
                     evt.mouse.wheel   = (int8_t)data[4];
                     evt.mouse.pan     = (data_len >= 6) ? (int8_t)data[5] : 0;
                     push_evt(&evt);
-                } else if (data_len == 3 && data[0] == 0x03) {
-                    /* QMK Shared Endpoint Consumer Control Report: Report ID 0x03 + uint16_t LE usage */
+                } else if (data_len >= 3 && data[0] == 0x04) {
+                    /* QMK Shared Endpoint Consumer Control Report: Report ID 0x04 (REPORT_ID_CONSUMER) + uint16_t LE usage */
                     hid_input_evt_t evt = { .type = HID_EVT_CONSUMER };
                     evt.consumer = (uint16_t)data[1] | ((uint16_t)data[2] << 8);
                     push_evt(&evt);
@@ -230,7 +230,7 @@ static void handle_interface_connected(hid_host_device_handle_t hid_device_handl
             ESP_LOGI(TAG, "Skipping iface=%u for dedicated Raw HID host client", dev_params.iface_num);
             return;
         }
-        /* QMK Shared Endpoint (Mouse Report ID 0x02, Consumer Control Report ID 0x03) */
+        /* QMK Shared Endpoint (Mouse Report ID 0x02, Consumer Control Report ID 0x04) */
         kind = IFACE_KIND_SHARED_MOUSE;
     } else {
         return;
