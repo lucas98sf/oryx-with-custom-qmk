@@ -167,8 +167,14 @@ jobs:
           # Copy layout files to the qmk folder (preserve Oryx's real SERIAL_NUMBER hash so Keymapp can load the layout)
           rm -rf ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}
           mkdir -p ${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps && cp -r ${{ github.event.inputs.layout_id }} "$_"
+          cfg_file="${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}/config.h"
+          oryx_hash="$(sed -n 's/.*#define[[:space:]]*SERIAL_NUMBER[[:space:]]*"[^"]*\/\([^"]*\)".*/\1/p' "${cfg_file}" | head -n 1)"
           qmk_build="${{ github.run_number }}"
-          printf '\n#define JUKEBOX_FW_LABEL "#%s"\n' "${qmk_build}" >> "${keyboard_directory}/${{ github.event.inputs.layout_geometry }}/keymaps/${{ github.event.inputs.layout_id }}/config.h"
+          if [ -n "${oryx_hash}" ]; then
+            printf '\n#define JUKEBOX_FW_LABEL "%s+#%s"\n' "${oryx_hash}" "${qmk_build}" >> "${cfg_file}"
+          else
+            printf '\n#define JUKEBOX_FW_LABEL "#%s"\n' "${qmk_build}" >> "${cfg_file}"
+          fi
           
           # Build the layout
           docker run -v ./qmk_firmware:/root --rm qmk /bin/sh -c "
